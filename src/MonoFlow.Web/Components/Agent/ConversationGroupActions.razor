@@ -1,0 +1,13 @@
+<a href="xiaoyi/groups/@Conversation.Id/members">@T["管理成员"]</a>
+@if(Conversation.OwnerId==ViewerId){
+ <button disabled="@Busy" @onclick="()=>ClearHistory.InvokeAsync(Conversation)">@T["清空群聊历史"]</button>
+ <hr/>
+}
+<button class="delete-conversation" disabled="@Busy" @onclick="()=>Selected.InvokeAsync(Conversation)">@T[Conversation.OwnerId==ViewerId?"解散群聊":"退出群聊"]</button>
+@code{
+ [Parameter,EditorRequired]public AgentConversation Conversation{get;set;}=default!;
+ [Parameter]public Guid ViewerId{get;set;}
+ [Parameter]public bool Busy{get;set;}
+ [Parameter,EditorRequired]public EventCallback<AgentConversation> ClearHistory{get;set;}
+ [Parameter]public EventCallback<AgentConversation> Selected{get;set;}
+}

@@ -1,0 +1,11 @@
+.document-action-dialog{width:min(660px,calc(100vw - 32px));max-height:calc(100dvh - 48px);padding:0;border:1px solid var(--ui-line,#dbe6e9);border-radius:12px;box-shadow:var(--ui-dialog-shadow,0 20px 80px #19323f40);color:var(--ink);background:var(--ui-surface,#fff);overflow:auto}
+.document-action-dialog::backdrop{background:var(--ui-overlay,#20384470)}
+.action-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:18px 22px;border-bottom:1px solid var(--line)}
+.action-heading h2{margin:0;font-size:18px}
+.action-heading .button{padding:4px 11px;font-size:22px}
+.action-content{padding:20px 22px}
+.action-content ::deep .actions{justify-content:flex-end;margin-bottom:0}
+.action-content ::deep .action-guidance{border:1px solid var(--ui-warning-line,#e5cc8e);border-left:4px solid var(--ui-warning,#b58427);border-radius:8px;background:var(--ui-warning-soft,#fff9eb);padding:14px 16px;margin:12px 0 18px}
+.action-content ::deep .action-guidance p{margin:0 0 12px}
+.action-content ::deep .field-help{display:block;margin-top:6px;color:var(--muted);font-size:12px}
+@media(max-width:680px){.action-content,.action-heading{padding:16px}.action-content ::deep .form-grid{grid-template-columns:1fr}}

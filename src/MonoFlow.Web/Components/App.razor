@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+@inject WebAssetVersions AssetVersions
+<html lang="zh-CN">
+<head>
+ <meta charset="utf-8"/>
+ <meta name="viewport" content="width=device-width,initial-scale=1"/>
+ <base href="/"/>
+ <script src="@Asset("appearance.js")"></script>
+ <link rel="icon" href="favicon.svg" type="image/svg+xml"/>
+ <link rel="stylesheet" href="@Asset("app.css")"/>
+ <link rel="stylesheet" href="@Asset("business.css")"/>
+ <link rel="stylesheet" href="@Asset("MonoFlow.Web.styles.css")"/>
+ <HeadOutlet @rendermode="PageMode"/>
+</head>
+<body>
+ <Routes @rendermode="PageMode"/>
+ <ReconnectModal/>
+ <script src="@Asset("session.js")"></script>
+ <script src="@Asset("reconnect.js")"></script>
+ <script src="_framework/blazor.web.js"></script>
+ <script src="@Asset("workspace.js")"></script>
+ <script src="@Asset("workspace-interactions.js")"></script>
+ <script src="@Asset("template-preview.js")"></script>
+</body>
+</html>
+
+@code {
+ [CascadingParameter] public HttpContext? HttpContext { get; set; }
+ private IComponentRenderMode? PageMode => new InteractiveServerRenderMode(prerender: false);
+ string Asset(string path)=>AssetVersions.For(path);
+}

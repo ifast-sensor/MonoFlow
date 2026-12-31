@@ -1,0 +1,7 @@
+.agent-review-controls{display:flex;align-items:center;flex-wrap:wrap;gap:10px 16px;margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
+.review-readiness{flex-basis:100%;margin:0}
+.check{flex:1 1 260px;align-items:flex-start;margin:0;font-size:12px;line-height:1.6}
+.check input{margin-top:2px}
+.actions{flex:none;margin-left:auto;gap:8px}
+.button{min-height:34px;padding:7px 12px}
+@media(max-width:600px){.check{flex-basis:100%}.actions{width:100%;justify-content:flex-end}}

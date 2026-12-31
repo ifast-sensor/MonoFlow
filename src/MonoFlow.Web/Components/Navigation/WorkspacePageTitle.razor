@@ -1,0 +1,8 @@
+@inject NavigationManager Navigation
+<PageTitle>@T[Heading]@if(Section is {Length:>0} section&&section!=Heading){<text> · @T[section]</text>} | @T.Brand</PageTitle>
+@code {
+ [Parameter]public string? Title{get;set;}
+ string Path=>Navigation.ToBaseRelativePath(Navigation.Uri);
+ string Heading=>Title??WorkspaceTabs.Group(Path).Title;
+ string? Section=>InternalTabRoutes.Match(Path)?.Selected.Label;
+}

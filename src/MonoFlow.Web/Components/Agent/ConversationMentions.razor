@@ -1,0 +1,7 @@
+@foreach(var mention in ConversationTurnMetadata.Mentions(Turn)){
+ <span class="tag">@@@(mention.Type=="assistant"?T["小易"]:mention.Name is {Length:>0}?mention.Name:Members.FirstOrDefault(m=>m.Id.ToString()==mention.Id)?.Name??T["已退出成员"])</span>
+}
+@code{
+ [Parameter,EditorRequired]public AgentTurn Turn{get;set;}=null!;
+ [Parameter]public IReadOnlyList<ConversationMember> Members{get;set;}=[];
+}

@@ -1,0 +1,5 @@
+@if(items.Count>0){<section class="turn-outputs" aria-label='@T["打印模板"]'>@foreach(var item in items){<div class="panel"><div class="panel-body"><strong>@item.Name · @T[TemplateFields.KindLabel(item.Kind)]</strong><small> · R@(item.Revision) · @T[TemplateStatus.Label(item.State)]</small><p>@T["字段建议须人工核对，完成试打后再发布使用。"]</p><div class="actions"><a class="button primary" href="@AgentService.TemplateReviewUrl(item.Kind,item.Id)">@T["查看并校对模板 →"]</a></div></div></div>}</section>}
+@code{
+ [Parameter]public IReadOnlyList<AgentProgressEvent> Events{get;set;}=[];
+ IReadOnlyList<AgentTemplateReference> items=>Events.SelectMany(e=>e.Templates).GroupBy(t=>t.Id).Select(g=>g.Last()).ToArray();
+}

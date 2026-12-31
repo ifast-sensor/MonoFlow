@@ -1,0 +1,32 @@
+const {createProduct}=require('./product-fixture.cjs');
+const fs=require('fs'),path=require('path');
+const {chromium}=require('playwright');
+const base=process.env.MONOFLOW_BASE_URL||'http://127.0.0.1:5199',root=path.resolve(__dirname,'../..');
+const secret=process.env.MONOFLOW_BROWSER_PASSWORD||fs.readFileSync(root+'/.runtime/login.txt','utf8').match(/密码：(.+)/)[1];
+let debugPage;
+const assert=(v,m)=>{if(!v)throw Error(m)};
+(async()=>{
+ const browser=await chromium.launch({headless:true,...(process.env.MONOFLOW_BROWSER_EXECUTABLE?{executablePath:process.env.MONOFLOW_BROWSER_EXECUTABLE}:{})});
+ const page=await browser.newPage({viewport:{width:1440,height:1000}});const errors=[];debugPage=page;
+ page.on('pageerror',e=>errors.push(e.message));
+ await page.goto(base+'/login');await page.getByLabel('登录账号').fill('admin');await page.getByLabel('密码',{exact:true}).fill(secret);await page.getByRole('button',{name:'登录',exact:true}).click();await page.waitForURL(base+'/');await page.getByRole('heading',{name:'工作台',exact:true}).waitFor();
+ // Wait for the interactive circuit by exercising a client-side route.
+ const stamp=Date.now().toString().slice(-7),category='检测仪器-'+stamp,code='QA-'+stamp;
+ const productUrl=await createProduct(page,base,{category,code,name:'浏览器验证测厚仪'});
+ await page.goto(productUrl+'/specifications');await page.getByRole('button',{name:'价格',exact:true}).click();
+ await page.getByRole('button',{name:'添加档位',exact:true}).click();await page.getByLabel('价格口径').first().selectOption('exclusive');await page.getByLabel('未税单价',{exact:true}).fill('12800');await page.getByRole('button',{name:'添加档位',exact:true}).click();await page.getByLabel('起订数量',{exact:true}).nth(1).fill('5');await page.getByLabel('价格口径').nth(1).selectOption('exclusive');await page.getByLabel('未税单价',{exact:true}).nth(1).fill('12000');await page.getByRole('button',{name:'保存价格版本',exact:true}).click();await page.getByRole('status').filter({hasText:'新价格版本已保存'}).waitFor();
+ await page.reload();await page.getByRole('button',{name:'价格',exact:true}).click();assert(Number(await page.getByLabel('未税单价',{exact:true}).nth(1).inputValue())===12000,'price persisted');
+ await page.goto(base+'/customers/new');await page.getByLabel(/^客户编码/).fill('C-'+stamp);await page.getByLabel('客户名称',{exact:true}).fill('浏览器验证客户');
+ await page.getByRole('button',{name:'添加联系人',exact:true}).click();await page.getByLabel('姓名',{exact:true}).fill('测试联系人');await page.getByLabel('主联系人',{exact:true}).check();await page.getByRole('button',{name:'添加地址',exact:true}).click();await page.getByLabel('地址名称',{exact:true}).fill('工厂');await page.getByLabel('详细地址',{exact:true}).fill('上海市测试地址');await page.getByLabel('默认收货',{exact:true}).check();
+ await page.getByRole('button',{name:'保存客户',exact:true}).click();await page.waitForURL(/\/customers\/[0-9a-f-]{36}$/);const customerUrl=page.url();console.log('Customer saved');await page.goto(customerUrl+'/profile');assert(await page.getByLabel('姓名',{exact:true}).inputValue()==='测试联系人','contact persisted');
+ await page.getByLabel('简称',{exact:true}).fill('验证');await page.getByRole('button',{name:'保存客户',exact:true}).click();await page.getByRole('status').filter({hasText:'客户已保存'}).waitFor();
+ await page.goto(base+'/settings/roles');await page.getByRole('button',{name:'＋ 新建角色',exact:true}).click();await page.getByRole('heading',{name:'新建角色授权',exact:true}).waitFor();await page.getByLabel('角色名称',{exact:true}).fill('型号只读-'+stamp);await page.locator('[data-permission="product.view"]').getByRole('checkbox').check();await page.getByRole('button',{name:'保存角色',exact:true}).click();await page.getByRole('status').filter({hasText:'角色已保存'}).waitFor();
+ await page.goto(base+'/settings');await page.getByRole('button',{name:'＋ 新建用户',exact:true}).click();const reader='reader-'+stamp,readerPass='Reader-'+stamp+'-secure';await page.getByLabel('登录账号',{exact:true}).fill(reader);await page.getByLabel('姓名',{exact:true}).fill('仓库查看验证');await page.getByLabel('登录密码（至少 12 位）',{exact:true}).fill(readerPass);await page.getByRole('checkbox',{name:'型号只读-'+stamp,exact:true}).check();await page.getByRole('button',{name:'保存用户',exact:true}).click();await page.getByRole('status').filter({hasText:'用户已保存'}).waitFor();
+ assert(await page.locator('.workspace-tab').count()>=4,'workspace tabs retained');
+ const shots=root+'/artifacts/browser';fs.mkdirSync(shots,{recursive:true});
+ for(const width of [1440,1024,390]){await page.setViewportSize({width,height:900});for(const route of ['/', '/customers',new URL(productUrl).pathname,'/settings/roles','/system']){await page.goto(base+route);await page.waitForTimeout(350);assert(!await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),'overflow '+route+' '+width);if(width!==1024)await page.screenshot({path:shots+'/'+(route.replaceAll('/','_')||'home')+'-'+width+'.png',fullPage:true});}}
+ const limited=await browser.newPage();await limited.goto(base+'/login');await limited.getByLabel('登录账号').fill(reader);await limited.getByLabel('密码',{exact:true}).fill(readerPass);await limited.getByRole('button',{name:'登录',exact:true}).click();await limited.waitForURL(base+'/');await limited.goto(productUrl+'/specifications');await limited.getByRole('heading',{name:'浏览器验证测厚仪',exact:true}).waitFor();assert(await limited.getByRole('columnheader',{name:'含税阶梯单价'}).count()===0,'price not rendered');assert(!(await limited.content()).includes('12800'),'price absent from HTML');await limited.goto(customerUrl);debugPage=limited;await limited.getByRole('main').getByRole('alert').filter({hasText:/权限|无权|不可见|无法查看|不存在/}).waitFor();assert(!(await limited.content()).includes('测试联系人'),'unauthorized customer absent');
+ const denied=await page.request.post(base+'/auth/logout',{data:''});assert(denied.status()===400,'CSRF rejected');
+ assert(!errors.length,errors.join('\n'));fs.writeFileSync(root+'/artifacts/browser/result.json',JSON.stringify({productUrl,customerUrl,checks:'login, persistence, tiers, role/user edit, restricted prices/customer, tabs, 15 layouts, CSRF',errors},null,2));
+ await browser.close();console.log('PASS live browser flows, reload persistence, authorization, tabs, 15 layouts, CSRF');
+})().catch(async e=>{console.error(e);if(debugPage){console.log('At',debugPage.url());console.log((await debugPage.locator('body').innerText()).slice(0,2500));await debugPage.screenshot({path:path.join(root,'artifacts/browser-failure.png'),fullPage:true});}process.exit(1)});

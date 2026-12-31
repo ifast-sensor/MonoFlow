@@ -1,0 +1,19 @@
+<div class="list-pager" aria-busy="@(Busy?"true":"false")" aria-label='@T["分页"]'>
+    @if(Busy){<span role="status"><BusySpinner/> @T["正在加载…"]</span>}
+    <span>@T.Format("共 {0} 条 · 第 {1} / {2} 页",Total,Page,Pages)</span>
+    <div class="actions">
+        <label>@T["每页"]<select aria-label='@T["每页条数"]' value="@PageSize" @onchange="Resize" disabled="@Busy"><option value="20">20</option><option value="50">50</option><option value="100">100</option></select></label>
+        <button type="button" class="button" disabled="@(Busy || Page<=1)" @onclick="()=>PageChanged.InvokeAsync(Page-1)">@T["上一页"]</button>
+        <button type="button" class="button" disabled="@(Busy || Page>=Pages)" @onclick="()=>PageChanged.InvokeAsync(Page+1)">@T["下一页"]</button>
+    </div>
+</div>
+@code {
+    [Parameter] public long Total { get; set; }
+    [Parameter] public int Page { get; set; } = 1;
+    [Parameter] public int PageSize { get; set; } = 20;
+    [Parameter] public bool Busy { get; set; }
+    [Parameter] public EventCallback<int> PageChanged { get; set; }
+    [Parameter] public EventCallback<int> PageSizeChanged { get; set; }
+    long Pages => Math.Max(1,(Total+PageSize-1)/PageSize);
+    Task Resize(ChangeEventArgs e) => int.TryParse(e.Value?.ToString(), out var size) ? PageSizeChanged.InvokeAsync(size) : Task.CompletedTask;
+}

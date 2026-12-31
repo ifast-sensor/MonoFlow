@@ -1,0 +1,32 @@
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+@inject WebAssetVersions AssetVersions
+<div class="conversation-scroll-control" @ref="control">
+ <button type="button" hidden title='@T["回到底部"]' aria-label='@T["回到底部"]'>
+  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v16m-6-6 6 6 6-6"/></svg>
+ </button>
+</div>
+@code{
+ [Parameter,EditorRequired]public string TargetId{get;set;}="";
+ [Parameter]public object? Revision{get;set;}
+ [Parameter]public Guid? MessageId{get;set;}
+ [Parameter]public EventCallback LoadEarlier{get;set;}
+ DotNetObjectReference<ConversationScrollControl>? callback;
+ [JSInvokable]public Task RequestEarlier()=>disposed?Task.CompletedTask:InvokeAsync(async()=>{await LoadEarlier.InvokeAsync();});
+ public async Task ContentChangedAsync(){if(module is not null&&!disposed)try{await module.InvokeVoidAsync("contentChanged",control);}catch(JSDisconnectedException){}catch(TaskCanceledException){}}
+ public async Task PreservePositionAsync(bool keepFollowing=false){if(module is not null&&!disposed)try{await module.InvokeVoidAsync("preservePosition",control,keepFollowing);}catch(JSDisconnectedException){}catch(TaskCanceledException){}}
+ ElementReference control;IJSObjectReference? module;object? previousRevision;bool disposed;
+ protected override async Task OnAfterRenderAsync(bool firstRender)
+ {
+  if(disposed)return;
+  try{
+   if(module is null){module=await JS.InvokeAsync<IJSObjectReference>("import","./"+AssetVersions.For("conversation-scroll.js"));if(disposed){await module.DisposeAsync();return;}callback=DotNetObjectReference.Create(this);await module.InvokeVoidAsync("attach",control,TargetId,callback,MessageId);previousRevision=Revision;}
+   else if(!Equals(previousRevision,Revision)){previousRevision=Revision;await module.InvokeVoidAsync("contentChanged",control);}
+  }catch(JSDisconnectedException){}catch(TaskCanceledException){}
+ }
+ public async ValueTask DisposeAsync()
+ {
+  disposed=true;callback?.Dispose();base.Dispose();if(module is null)return;
+  try{await module.InvokeVoidAsync("detach",control);await module.DisposeAsync();}catch(JSDisconnectedException){}catch(TaskCanceledException){}
+ }
+}

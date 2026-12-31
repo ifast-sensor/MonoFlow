@@ -1,0 +1,7 @@
+<div class="account-preference" role="group" aria-label='@T["语言"]'><span>@T["语言"]</span>
+    <div class="preference-options">
+        <button type="button" disabled="@T.Busy" aria-label='@T["跟随系统"]' title='@T["跟随系统"]' aria-pressed='@(T.LanguageOverride is null?"true":"false")' @onclick="()=>T.ChooseAsync(null)">@T["自动"]</button>
+        <button type="button" lang="zh-CN" disabled="@T.Busy" aria-pressed='@(T.LanguageOverride=="zh-CN"?"true":"false")' @onclick='()=>T.ChooseAsync("zh-CN")'>中文</button>
+        <button type="button" lang="en-US" aria-label="English" disabled="@T.Busy" aria-pressed='@(T.LanguageOverride=="en-US"?"true":"false")' @onclick='()=>T.ChooseAsync("en-US")'>EN</button>
+    </div>
+</div>

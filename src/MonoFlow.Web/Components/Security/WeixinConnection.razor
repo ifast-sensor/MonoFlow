@@ -1,0 +1,90 @@
+@inject AgentRunService Runs
+@inject AgentService Agent
+@inject WeixinClient Client
+@inject NavigationManager Nav
+@inject ILogger<WeixinConnection> Logger
+
+<div class="weixin-connection">
+<CascadingValue Name="FeedbackInline" Value="true"><Feedback Error="@error"/></CascadingValue>
+@if(binding?.State=="active"){
+ <p role="status">@T["已连接个人微信"]</p>
+ <label class="check"><input type="checkbox" checked="@binding.NotificationsEnabled" @onchange="ToggleNotifications" disabled="@busy"/>@T["接收微信通知"]</label>
+ @if(binding.HasFailures){<p role="status">@T["近七天有微信消息收发失败。请打开小易会话核对，未收到的附件可在微信重发。"]</p>}
+ <a class="button primary" href="@($"/xiaoyi/{binding.ConversationId}")">@T["打开小易会话"]</a>
+}else if(Pairing){
+ <p>@T["在刚绑定的微信对话里发送以下六位数字，五分钟内有效。"]</p><strong>@Client.Open(binding!.Challenge)</strong>
+}else if(loading){
+ <Feedback Busy="true"/>
+}else if(qrImage.Length>0){
+ <img src="@qrImage" width="184" height="184" alt='@T["用本人微信扫码并确认"]'/><p role="status">@T[status]</p>
+ @if(needPin){<label>@T["微信手机端显示的验证码"] <input inputmode="numeric" @bind="pin" @bind:event="oninput" maxlength="12"/></label>
+ <button class="button" disabled="@(busy||pin.Length==0)" @onclick="Poll">@T["继续"]</button>}
+}else{
+ <p>@T[binding is null?"连接后，可以在微信向小易发消息和文件。":"微信连接已失效，请用原微信重新扫码。"]</p>
+ <button class="button primary" disabled="@(busy||loading)" @onclick="Start">@T[binding is null?"连接个人微信":"重新扫码连接"]</button>
+}
+@if(binding is not null){<button class="button" disabled="@busy" @onclick="Disconnect">@T["解除绑定"]</button>}
+</div>
+@code{
+ WeixinBinding? binding;string qr="",qrImage="",pin="",endpoint="",status="用本人微信扫码并确认";string? error;
+ bool busy,needPin,loading=true;readonly CancellationTokenSource stop=new();DateTime nextRefresh;
+ bool Pairing => binding?.State=="pairing" && binding.Deadline>DateTime.UtcNow;
+ [Parameter] public bool StartOnOpen { get; set; }
+ protected override async Task OnInitializedAsync(){
+  try{
+   binding=await Agent.MyWeixinAsync();
+   if(StartOnOpen && !stop.IsCancellationRequested && binding?.State!="active" && !Pairing)
+    await Start();
+  }catch(RuleViolation ex){error=ex.Message;}
+  finally{loading=false;}
+ }
+ protected override Task OnAfterRenderAsync(bool first){if(first)_=Watch();return Task.CompletedTask;}
+ async Task Watch(){
+  try{while(!stop.IsCancellationRequested){await Task.Delay(2000,stop.Token);if(busy)continue;
+   if(qr.Length>0&&!needPin)await InvokeAsync(Poll);
+   else if(binding is not null&&DateTime.UtcNow>=nextRefresh)await InvokeAsync(async()=>{binding=await Agent.MyWeixinAsync();nextRefresh=DateTime.UtcNow.AddSeconds(binding?.State=="pairing"?2:20);StateHasChanged();});
+  }}catch(OperationCanceledException)when(stop.IsCancellationRequested){}catch(RuleViolation ex){error=ex.Message;await InvokeAsync(StateHasChanged);}
+ }
+ async Task Start(){
+  busy=true;error=null;
+  try{
+   var data=await Client.GetQrAsync(stop.Token);
+   var token=WeixinClient.Field(data,"qrcode");
+   var content=WeixinClient.Field(data,"qrcode_img_content");
+   if(string.IsNullOrWhiteSpace(token)||string.IsNullOrWhiteSpace(content))throw new InvalidDataException();
+   qrImage=PageLink.CreateQrImage(content);
+   qr=token;endpoint=WeixinClient.DefaultEndpoint;status="用本人微信扫码并确认";needPin=false;pin="";
+  }
+  catch(OperationCanceledException)when(stop.IsCancellationRequested){}
+  catch(Exception ex)when(ex is not OutOfMemoryException){
+   Logger.LogWarning("Weixin QR request failed ({ErrorType}, HTTP {Status})",ex.GetType().Name,(ex as HttpRequestException)?.StatusCode);
+   error=ex is RuleViolation?ex.Message:T["暂时无法获取微信二维码，请稍后重试。"];
+  }
+  finally{busy=false;}
+ }
+ async Task Poll(){
+  if(busy||qr.Length==0)return;busy=true;
+  try{
+   var data=await Client.StatusAsync(endpoint,qr,pin,stop.Token);var state=WeixinClient.Field(data,"status");pin="";needPin=state.Contains("need_verifycode",StringComparison.Ordinal);
+   if(state=="scaned_but_redirect")endpoint=WeixinClient.Trusted("https://"+WeixinClient.Field(data,"redirect_host")).GetLeftPart(UriPartial.Authority);
+   if(state=="scaned")status="已扫码，请在微信确认。";
+   if(state is "expired" or "verify_code_blocked" or "binded_redirect"){qr=qrImage="";error=T["微信未签发新凭证，请重新发起连接。"];}
+   if(state=="confirmed"){
+    qr=qrImage="";var peer=WeixinClient.Field(data,"ilink_user_id");var bot=WeixinClient.Field(data,"ilink_bot_id");var secret=WeixinClient.Field(data,"bot_token");var host=WeixinClient.Field(data,"baseurl");
+    if(peer.Length==0||bot.Length==0||secret.Length==0)throw new RuleViolation("微信未返回完整绑定信息。");
+    var code=System.Security.Cryptography.RandomNumberGenerator.GetInt32(1000000).ToString("D6",System.Globalization.CultureInfo.InvariantCulture);
+    await Agent.ConnectWeixinAsync(binding?.Generation,peer,bot,Client.Seal(secret),WeixinClient.Trusted(host.Length==0?endpoint:host).GetLeftPart(UriPartial.Authority),Nav.BaseUri,Client.Seal(code));
+    binding=await Agent.MyWeixinAsync();
+   }
+  }catch(HttpRequestException){status="网络暂不可用，正在重试。";}catch(OperationCanceledException){}catch(RuleViolation ex){error=ex.Message;qr=qrImage="";}
+  finally{busy=false;if(!stop.IsCancellationRequested)StateHasChanged();}
+ }
+ async Task Disconnect(){if(binding is null||busy)return;busy=true;try{await Runs.DisconnectWeixinAsync(Agent,binding);qr=qrImage="";binding=null;error=null;}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}}
+ async Task ToggleNotifications(ChangeEventArgs e){
+  if(binding is null||busy)return;busy=true;error=null;
+  try{await Agent.SetWeixinNotificationsAsync(binding.Generation,e.Value is true);binding=await Agent.MyWeixinAsync();}
+  catch(RuleViolation ex){error=ex.Message;}
+  finally{busy=false;}
+ }
+ public override void Dispose(){stop.Cancel();base.Dispose();}
+}

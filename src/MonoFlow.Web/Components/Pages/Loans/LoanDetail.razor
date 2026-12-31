@@ -1,0 +1,60 @@
+@page "/loans/{Id:guid}"
+@using MonoFlow.Web.Components.Sales
+@attribute [Authorize]
+@inject LoanService Service
+@inject ShipmentService Shipments
+@inject WorkspaceService Workspace
+@inject NavigationManager Navigation
+<PageTitle>@T["租借详情 | 易单"]</PageTitle>
+<Feedback Error="@(editing||returning||closing?null:error)" Success="@success" Busy="@(busy&&loan is null)"/>
+@if(loan is null){@if(!busy&&error is null){<EmptyState Title="租借记录不存在或不可访问"/>}}
+else{
+<DocumentHeader Kind="loan"><Title>@loan.Number <span class="tag @(LoanUi.Tag(loan))">@T[LoanUi.Summary(loan)]</span></Title><Metadata>@loan.CustomerName · @T["经办人"]：@loan.HandlerName</Metadata><Actions>
+<button type="button" class="button" disabled="@busy" @onclick="Refresh">@T["刷新"]</button>@if(canEdit){<button type="button" class="button" disabled="@busy" @onclick="()=>editing=true">@T["编辑"]</button>}@if(canReturn){<button type="button" class="button" disabled="@busy" @onclick="()=>closing=true">@T["结束租借"]</button><button type="button" class="button primary" disabled="@busy" @onclick="()=>returning=true">@T["登记归还"]</button>}
+@if(canCorrect){<DocumentCorrectionEditor @key="loan.Id" Kind="loan" Id="loan.Id" Disabled="@(busy||editing||returning||closing)" Changed="Refresh"/>}
+<a class="button" href="@(DocumentNavigation.LocalReturn(ReturnTo)??"loans")">@T[DocumentNavigation.ReturnLabel(ReturnTo,"返回台账")]</a>
+</Actions></DocumentHeader>
+<DocumentProgress State="DocumentProgressState.Loan(loan)"/>
+<section class="panel"><div class="panel-head"><h2>@T["租借资料"]</h2></div><div class="panel-body form-grid">
+<label>@T["用途"]<DocumentValue Value="@T[LoanPurposes.Label(loan.Purpose)]"/></label>
+@if(loan.ContractNumber.Length>0){<label>@T["关联合同"]<a class="text-link" href="contracts/@loan.ContractId">@loan.ContractNumber</a></label>}
+<label>@T["客户"]<DocumentValue Value="@loan.CustomerName"/></label>
+<label>@T["经办人"]<DocumentValue Value="@loan.HandlerName"/></label>
+<label>@T["借出日期"]<DocumentValue Value="@loan.LoanDate.ToString("yyyy-MM-dd")"/></label>
+<label>@T["应还日期"]<DocumentValue Value="@loan.DueDate.ToString("yyyy-MM-dd")"/></label>
+<label>@T["租借人"]<DocumentValue Value="@loan.Borrower"/></label>
+<label>@T["联系电话"]<DocumentValue Value="@loan.Phone"/></label>
+<label class="wide">@T["租借事由"]<div class="preserve-lines">@loan.Reason</div></label>
+@if(!string.IsNullOrWhiteSpace(loan.Note)){<label class="wide">@T["备注"]<div class="preserve-lines">@loan.Note</div></label>}
+</div></section>
+<FoldPanel Title="@T["租借明细"]" Facts="@T.Format("共 {0} 行",loan.Lines.Count)" Open="true"><div class="table-wrap"><table><thead><tr><th>@T["行"]</th><th>@T["产品"]</th><th>@T["租借数量"]</th><th>@T["已归还"]</th><th>@T["未还"]</th><th>@T["序列号"]</th></tr></thead><tbody>
+@foreach(var line in loan.Lines.OrderBy(x=>x.Position)){<tr><td>@line.Position</td><td class="text-cell"><strong>@line.ProductName</strong><small>@line.ProductCode</small></td><td class="nowrap">@QuantityRules.Format(line.Quantity) @line.Unit</td><td class="nowrap">@QuantityRules.Format(line.Returned)</td><td class="nowrap">@QuantityRules.Format(line.Outstanding)</td><td class="text-cell">@(line.Serials.Count==0?"—":string.Join("、",line.Serials.OrderBy(x=>x.Position).Select(x=>x.Serial)))</td></tr>}
+</tbody></table></div></FoldPanel>
+<FoldPanel Title="@T["归还记录"]" Facts="@T.Format("共 {0} 项",loan.Returns.Count)" Open="@(loan.Returns.Count>0)">
+@if(loan.Returns.Count==0){<div class="panel-body"><p class="muted">@T["暂无归还记录。"]</p></div>}
+else{<div class="table-wrap"><table><thead><tr><th>@T["归还日期"]</th><th>@T["产品"]</th><th>@T["数量"]</th><th>@T["说明"]</th><th>@T["登记人"]</th><th>@T["登记时间"]</th></tr></thead><tbody>
+@foreach(var item in loan.Returns){<tr @key="item.Id"><td class="nowrap">@item.ReturnedOn.ToString("yyyy-MM-dd")</td><td class="text-cell"><strong>@item.ProductName</strong><small>@item.ProductCode</small></td><td class="nowrap">@QuantityRules.Format(item.Quantity) @item.Unit</td><td class="text-cell">@(string.IsNullOrWhiteSpace(item.Note)?"—":item.Note)</td><td class="nowrap">@item.Actor</td><td class="nowrap">@item.CreatedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm")</td></tr>}
+</tbody></table></div>}
+</FoldPanel>
+@if(loan.Status=="closed"){<section class="panel"><div class="panel-head"><h2>@T["结束租借"]</h2></div><div class="panel-body"><p>@T["结束日期"]：@loan.ClosedDate?.ToString("yyyy-MM-dd")</p><p class="preserve-lines">@loan.ClosedReason</p></div></section>}
+@if(loan.Status=="returned"&&loan.Returns.Count>0){<section class="panel"><div class="panel-body"><p class="muted">@T.Format("已于 {0} 全部归还。",loan.Returns.Max(x=>x.ReturnedOn).ToString("yyyy-MM-dd"))</p></div></section>}
+@if(actor?.Has("shipment.view")==true){<FoldPanel Title="@T["发货记录"]"><div class="panel-body"><div class="actions">@if(canShip){<a class="button" href="@DocumentNavigation.Link($"shipments/new?loan={loan.Id}",Navigation.ToBaseRelativePath(Navigation.Uri))">@T["登记发货"]</a>}<a class="text-link" href="@DocumentNavigation.Link($"shipments?loan={loan.Id}",Navigation.ToBaseRelativePath(Navigation.Uri))">@T["查看全部"]</a></div>@if(shipments.Count==0){<p class="muted">@T["暂无发货记录。"]</p>}else{@foreach(var shipment in shipments){<p><a href="@DocumentNavigation.Link($"shipments/{shipment.Id}",Navigation.ToBaseRelativePath(Navigation.Uri))">@shipment.Number</a> · @T[Shipment.StatusLabel(shipment.Status)] · @shipment.QuantitySummary</p>}}<p class="muted">@T["发货只补充物流记录，借出和归还数量以本台账为准。"]</p></div></FoldPanel>}
+<section class="panel"><div class="panel-body"><p class="muted">@T["记录人"]：@loan.CreatedByName · @T["登记时间"]：@loan.CreatedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm")</p></div></section>
+}
+@if(editing&&loan is not null){<LoanEditDrawer Id="loan.Id" Saved="Changed" Closed="()=>editing=false"/>}
+@if(returning&&loan is not null){<LoanReturnDrawer Loan="loan" Saved="Changed" Closed="()=>returning=false"/>}
+@if(closing&&loan is not null){<LoanCloseDrawer Loan="loan" Saved="Changed" Closed="()=>closing=false"/>}
+@code{
+ [SupplyParameterFromQuery(Name="returnTo")]public string? ReturnTo{get;set;}
+ [Parameter]public Guid Id{get;set;}
+ IReadOnlyList<Shipment> shipments=[];
+ bool canShip=>loan is not null&&loan.Status==LoanStatuses.Open&&actor is not null&&ResourceAuthorization.ForShipmentSource("loan",new(loan.CompanyId,loan.HandlerId,DeliveryUsers:new HashSet<Guid>{loan.HandlerId})).Can(actor,"shipment.write");
+ Actor? actor;Loan? loan;bool busy,editing,returning,closing;string? error,success;
+ bool canCorrect=>loan is not null&&actor is not null&&DocumentCorrectionService.Supports("loan",loan.Status)&&ResourceAuthorization.For("loan",loan.Access).Can(actor,DocumentCorrectionService.Permission("loan"));
+ bool canEdit=>loan is not null&&loan.Status==LoanStatuses.Open&&actor is not null&&ResourceAuthorization.For("loan",loan.Access).Can(actor,"loan.write");
+ bool canReturn=>loan is not null&&loan.Status==LoanStatuses.Open&&actor is not null&&ResourceAuthorization.For("loan",loan.Access).Can(actor,"loan.return");
+ protected override async Task OnParametersSetAsync()=>await Load();
+ async Task Load(){busy=true;error=null;try{actor=await Workspace.MeAsync();loan=await Service.GetAsync(Id);shipments=actor.Has("shipment.view")?(await Shipments.PageAsync(new(){LoanId=Id,PageSize=10})).Items:[];}catch(RuleViolation ex){error=ex.Message;loan=null;}finally{busy=false;}}
+ async Task Refresh(){success=null;await Load();}
+ async Task Changed(Guid id){editing=returning=closing=false;success="租借记录已更新";await Load();}
+}

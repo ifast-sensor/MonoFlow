@@ -1,0 +1,6 @@
+.conversation-scroll-control{position:fixed;bottom:max(24px,env(safe-area-inset-bottom));z-index:20;transform:translateX(-50%)}
+.conversation-scroll-control button{display:grid;place-items:center;width:38px;height:38px;padding:0;border:1px solid var(--ui-line,#cadbdf);border-radius:50%;background:var(--ui-surface,#fff);color:var(--ui-ink,#446973);box-shadow:0 3px 12px #17333f1f;cursor:pointer}
+.conversation-scroll-control button[hidden]{display:none}
+.conversation-scroll-control button:hover{background:var(--ui-accent-soft,#edf7f5);color:var(--ui-accent,#168080);border-color:var(--ui-line,#94c3bd)}
+.conversation-scroll-control button:focus-visible{outline:3px solid var(--ui-focus-ring,#167e7f);outline-offset:3px}
+.conversation-scroll-control svg{width:20px;height:20px}

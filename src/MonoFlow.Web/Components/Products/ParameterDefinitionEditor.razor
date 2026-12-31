@@ -1,0 +1,15 @@
+<EditForm Model="Model" OnSubmit="Saved" FormName="parameter-editor"><fieldset disabled="@Busy"><div class="form-grid">
+ <label>@T["参数编码"]<InputText aria-label='@T["参数编码"]' @bind-Value="Model.Key" disabled="@(Model.Version>0)"/></label>
+ <label>@T["参数名称"]<InputText aria-label='@T["参数名称"]' @bind-Value="Model.Label" maxlength="80"/></label>
+ <label>@T["参数类型"]<InputSelect aria-label='@T["参数类型"]' @bind-Value="Model.Kind" disabled="@(Model.Version>0)"><option value="Number">@T["数值"]</option><option value="Text">@T["文本"]</option><option value="Boolean">@T["是 / 否"]</option></InputSelect></label>
+ <label>@T["单位"]<InputText aria-label='@T["单位"]' @bind-Value="Model.Unit" disabled="@(Model.Version>0||Model.Kind!="Number")"/></label>
+ <label>@T["显示顺序"]<InputNumber aria-label='@T["显示顺序"]' @bind-Value="Model.SortOrder"/></label>
+ <div class="actions form-check-row"><label class="check"><InputCheckbox @bind-Value="Model.Required"/>@T["必填"]</label><label class="check"><InputCheckbox @bind-Value="Model.Active"/>@T["启用"]</label></div>
+ </div><p class="muted">@T["保存后编码、类型和单位不可改；变更含义请停用旧参数并新建。"]</p>
+ <div class="catalog-editor-actions"><button class="button" type="button" @onclick="Cancelled">@T["取消"]</button><button class="button primary" type="submit">@T[Busy?"保存中…":"保存定义"]</button></div></fieldset></EditForm>
+@code{
+ [Parameter,EditorRequired]public ParameterDefinition Model{get;set;}=default!;
+ [Parameter]public bool Busy{get;set;}
+ [Parameter]public EventCallback Saved{get;set;}
+ [Parameter]public EventCallback Cancelled{get;set;}
+}

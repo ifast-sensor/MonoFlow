@@ -1,0 +1,43 @@
+@page "/customers/{Id:guid}/collaboration"
+@attribute [Authorize]
+@inject WorkspaceService Service
+<PageTitle>@T["协作与交接 | 易单"]</PageTitle>
+<div class="heading"><div><h1>@customer?.Name</h1><p>@T["维护当前客户的负责人和业务协作人"]</p></div><a class="button" href="customers">@T["返回客户"]</a></div>
+<InternalTabs Busy="busy">
+<Feedback Error="@(!editing?error:null)" Success="@success" Busy="@(busy&&!editing)"/>
+@if(customer is not null){
+<section class="panel"><div class="panel-head"><h2>@T["当前人员"]</h2><button class="button" @onclick="Load" disabled="@busy">@T["重新加载"]</button></div><div class="panel-body">
+<p>@T["负责人："]<strong>@Person(change.OwnerId)</strong></p>
+<div class="member-list">@foreach(var member in change.Collaborators){<div class="alias-row"><span>@Person(member)</span></div>}</div>
+@if(change.Collaborators.Count==0){<p class="muted">@T["暂无业务协作人"]</p>}
+<p class="muted">@T["协作成员仍需具备客户查看权限，范围为“业务相关”或“全部数据”。"]</p>
+@if(!canShare){<p class="muted">@T["维护人员需在角色中授权“业务协作与交接”。"]</p>}
+@if(canShare){<button type="button" class="button" disabled="@busy" @onclick="OpenEditor">@T["维护协作与交接"]</button>}</div></section>
+@if(editing&&canShare){<EditDrawer Title="协作与交接" Busy="busy" HasUnsavedChanges="()=>Fingerprint()!=baseline" Closed="CloseEditor" Submit="Save" SaveLabel="保存协作与交接"><ChildContent><Feedback Error="@error"/><p>@T["负责人："]<strong>@Person(change.OwnerId)</strong></p>@foreach(var member in change.Collaborators){<div class="alias-row"><span>@Person(member)</span><button type="button" class="button danger" @onclick="()=>change.Collaborators.Remove(member)">@T["移除协作人"]</button></div>}
+<section class="panel"><div class="panel-head"><h2>@T["选择人员"]</h2></div>
+<form class="filters" @onsubmit="Search" @onsubmit:preventDefault><input aria-label='@T["搜索协作人员"]' placeholder='@T["姓名或登录账号"]' maxlength="100" @bind="query.Search" disabled="@busy" @bind:event="oninput"/><button class="button" type="submit" disabled="@busy">@T["查找人员"]</button></form>
+<div class="table-wrap"><table><thead><tr><th>@T["姓名"]</th><th>@T["账号"]</th><th>@T["操作"]</th></tr></thead><tbody>@foreach(var person in candidates.Items){<tr><td class="text-cell">@person.Name</td><td>@person.Login</td><td><div class="actions">@if(person.Id==change.OwnerId){<span class="tag">@T["负责人"]</span>}else{<button class="button" @onclick="()=>Add(person)" disabled="@(busy||change.Collaborators.Contains(person.Id))">@T[change.Collaborators.Contains(person.Id)?"已加入":"加入协作"]</button>@if(canTransfer){<button class="button" @onclick="()=>Transfer(person)" disabled="@busy">@T["设为负责人"]</button>}}</div></td></tr>}</tbody></table></div>
+@if(candidates.Items.Count==0){<EmptyState Title="没有匹配的启用账号"/>}
+<ListPager Total="candidates.Total" Page="candidates.Page" PageSize="candidates.PageSize" Busy="busy" PageChanged="Go" PageSizeChanged="Resize"/>
+</section>
+<section class="panel"><div class="panel-body"><label>@T["变更说明"]<textarea aria-label='@T["变更说明"]' @bind="change.Reason" maxlength="500" disabled="@busy" @bind:event="oninput"></textarea></label>
+@if(change.OwnerId!=customer.OwnerId){<p class="muted">@T["移交后原负责人不再拥有负责人范围；需继续参与时请加入协作。"]</p>}
+</div></section></ChildContent></EditDrawer>
+}}
+</InternalTabs>
+@code {
+    [Parameter] public Guid Id {get;set;}
+    Customer? customer; CollaborationChange change=new(); Dictionary<Guid,PersonOption> people=[];
+    ListQuery query=new(); PageResult<PersonOption> candidates=new([],0,1,20); bool canShare,canTransfer,busy; string? error,success;
+    bool editing;string baseline="";string Fingerprint()=>System.Text.Json.JsonSerializer.Serialize(change);void ResetChange(){change=new(){CustomerId=Id,Version=customer!.Version,OwnerId=customer.OwnerId,Collaborators=customer.BusinessUsers.Order().ToList()};}void OpenEditor(){ResetChange();baseline=Fingerprint();editing=true;error=null;}void CloseEditor(){editing=false;ResetChange();error=null;}
+    protected override Task OnParametersSetAsync()=>Load();
+    string Person(Guid id)=>people.TryGetValue(id,out var p)?$"{p.Name}（{p.Login}）{(p.Active?"":" · "+T["已停用"])}":T["未知账号"];
+    async Task Load(){error=success=null;try{var actor=await Service.MeAsync();var data=await Service.CustomerCollaborationAsync(Id);customer=data.Customer;people=data.People.ToDictionary(p=>p.Id);change=new(){CustomerId=Id,Version=customer.Version,OwnerId=customer.OwnerId,Collaborators=customer.BusinessUsers.Order().ToList()};canShare=actor.Can("document.share",customer.Access);canTransfer=canShare&&ResourceAuthorization.For("customer",customer.Access).Can(actor,"customer.write");if(canShare)await FindPeople();}catch(RuleViolation ex){customer=null;error=ex.Message;}}
+    async Task FindPeople(){busy=true;error=null;try{candidates=await Service.CollaborationCandidatesAsync(Id,query);query.Page=candidates.Page;foreach(var p in candidates.Items)people[p.Id]=p;}catch(RuleViolation ex){error=ex.Message;candidates=new([],0,1,query.PageSize);}finally{busy=false;}}
+    Task Search(){query.Page=1;return FindPeople();}
+    Task Go(int page){query.Page=page;return FindPeople();}
+    Task Resize(int size){query.PageSize=size;return Search();}
+    void Add(PersonOption person){if(!change.Collaborators.Contains(person.Id))change.Collaborators.Add(person.Id);}
+    void Transfer(PersonOption person){change.OwnerId=person.Id;change.Collaborators.Remove(person.Id);}
+    async Task Save(){if(busy)return;busy=true;error=success=null;try{await Service.SaveCollaborationAsync(change);editing=false;await Load();success=customer is null?"交接已保存；当前账号已不在该客户的可见范围内。":"协作与交接已保存";if(customer is null)error=null;}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}}
+}

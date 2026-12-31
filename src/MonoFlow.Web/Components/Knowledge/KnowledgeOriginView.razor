@@ -1,0 +1,8 @@
+@if(Origin is not null)
+{
+ <details class="knowledge-origin"><summary>@T["文档来源"] · @T[Origin.Kind=="excel"?"Excel 修改副本":Origin.Kind=="word"?"Word 修改副本":Origin.Kind=="pdf"?"PDF 修改副本":Origin.Kind is "compose" or "artifact"?"小易生成":"会话原件"]</summary>
+ @if(Origin.ProductId!=Guid.Empty){<p><a href="products/@Origin.ProductId">@T["关联型号"] · @(Origin.ProductVersion>0?$"V{Origin.ProductVersion}":"")</a></p>}
+ @foreach(var source in Origin.Sources){<p>@if(UnavailableSources.Contains((source.Kind=="file"?"file/":source.Kind=="knowledge_version"?"knowledge-version/":"knowledge/")+source.Id)){<span class="muted">@source.Name · @source.Location · @T["来源已失效"]</span>}else if(source.Kind is "file" or "knowledge_version"){<FileDownload Url="@($"files/{(source.Kind=="file"?"conversation":"knowledge")}/{source.Id}")" Label="@source.Name" CssClass="text-link"/>}else if(source.Kind=="artifact"){<span>@source.Name · @source.Location.ToUpperInvariant()</span>}else{<a href="knowledge/citations/@source.Id">@source.Name · @source.Location</a>}<small class="knowledge-source-hash">SHA-256 · @source.Sha256</small></p>}
+ </details>
+}
+@code{[Parameter]public KnowledgeOrigin? Origin{get;set;}[Parameter]public IReadOnlySet<string> UnavailableSources{get;set;}=new HashSet<string>();}

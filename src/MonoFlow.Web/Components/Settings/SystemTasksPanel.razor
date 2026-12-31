@@ -1,0 +1,29 @@
+@inject SystemOperationsService Operations
+@inject WorkspaceService Workspace
+@inject ILogger<SystemTasksPanel> Logger
+<Feedback Error="@error" Busy="busy"/>
+@if(overview is not null){
+<section class="panel"><div class="panel-head"><h2>@T["任务状态"]</h2><button class="button" disabled="@busy" @onclick="Load">@T["刷新"]</button></div><div class="panel-body">
+<p class="muted">@T["统计整个实例。小易及输出失败统计最近 24 小时，其余显示当前作业；排队不代表失败。"]</p>
+<div class="table-wrap"><table class="settings-task-table"><thead><tr><th>@T["处理阶段"]</th><th>@T["等待"]</th><th>@T["正在处理"]</th><th>@T["失败"]</th><th>@T["最早等待"]</th><th>@T["最近失败代码"]</th><th>@T["操作"]</th></tr></thead><tbody>
+@foreach(var row in rows){<tr><td>@T[Label(row.Kind)]</td><td>@row.Queued</td><td>@row.Running</td><td>@row.Failed</td><td class="nowrap">@At(row.OldestWaitingAt)</td><td class="text-cell">@(row.ErrorCode.Length==0?"—":row.ErrorCode)</td><td>@if(row.Kind is "extraction" or "index"&&actor?.Has("knowledge.view")==true){<a href="knowledge">@T["查看资料与处理"]</a>}else if(row.Kind=="vector"&&actor?.Has("system.model")==true){<a href="agent/knowledge">@T["查看检索详情与失败重试"]</a>}else if(row.Kind=="business_index"){<a href="system/operations">@T["查看存储与维护"]</a>}else if(row.Kind=="agent"){<a href="xiaoyi">@T["查看个人会话"]</a>}else{<span class="muted">@T["请在对应业务中查看"]</span>}</td></tr>}
+</tbody></table></div>
+<p>@T["业务事件待处理 / 失败"]：@overview.Tasks.OutboxPending / @overview.Tasks.OutboxFailed <a href="system/operations">@T["查看存储与维护"] →</a></p>
+@if(overview.Runtime is {} runtime){
+<details class="settings-help"><summary>@T["资源队列"]</summary><p class="muted">@T["显示本进程的资源等待队列，不含未领取或休息中的任务。"]</p>
+<div class="table-wrap"><table><thead><tr><th>@T["资源"]</th><th>@T["运行 / 槽位"]</th><th>@T["等待请求 / 用户"]</th><th>@T["最早等待"]</th></tr></thead><tbody>
+@foreach(var entry in Queues(runtime)){<tr><td>@T[entry.Name]</td><td>@entry.Value.Running / @entry.Value.Capacity</td><td>@entry.Value.Waiting / @entry.Value.WaitingUsers</td><td>@At(entry.Value.OldestWaitingAt)</td></tr>}
+</tbody></table></div>
+<p>@T.Format("当前生效：PDF/OCR 并行 {0}，OCR 线程 {1}，向量线程 {2}，后台工作比例 {3}%。",runtime.Resources.PdfProcesses,runtime.Resources.OcrThreads,runtime.Resources.EmbeddingThreads,runtime.Resources.BackgroundPercent)</p>
+</details>
+}
+</div></section>
+}
+@code{
+ SystemOverview? overview;IReadOnlyList<TaskHealthRow> rows=[];Actor? actor;bool busy;string? error;
+ string At(DateTimeOffset? at)=>at?.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")??"—";
+ static string Label(string kind)=>kind switch{"extraction"=>"资料提取","index"=>"正文分块","vector"=>"知识向量","business_index"=>"业务检索索引","output"=>"单据输出","agent"=>"小易请求",_=>kind};
+ static IEnumerable<(string Name,WorkQueueSnapshot Value)> Queues(RuntimeSnapshot r){yield return("PDF / OCR",r.Pdf);yield return("Office / 分块",r.Office);if(r.Embedding is {} embedding)yield return("向量计算",embedding);}
+ protected override Task OnInitializedAsync()=>Load();
+ async Task Load(){if(busy)return;busy=true;error=null;overview=null;try{actor=await Workspace.MeAsync();if(!actor.Has("system.info"))return;overview=await Operations.OverviewAsync();rows=overview.Jobs;}catch(RuleViolation ex){error=ex.Message;}catch(Exception ex){Logger.LogWarning(ex,"Task status unavailable");error="系统状态暂时无法读取，请稍后刷新。";}finally{busy=false;}}
+}

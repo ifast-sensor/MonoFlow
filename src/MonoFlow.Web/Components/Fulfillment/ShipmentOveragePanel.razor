@@ -1,0 +1,36 @@
+@inject ShipmentService Shipments
+@if(Lines.Count>0){
+ <section class="panel"><div class="panel-body">
+ <strong>@T[ShipmentService.OverageCovered(Shipment,Lines)?"本批超发已批准":"本批超发待批准"]</strong>
+ @if(!ShipmentService.OverageCovered(Shipment,Lines)&&ResourceAuthorization.For(Shipment).Can(Actor,"shipment.overage.release")){
+  <button class="button" disabled="@(busy||Disabled)" @onclick="Open">@T["核对超发明细"]</button>
+ }
+ </div></section>
+}
+@if(review is not null){
+ <EditDrawer Title="批准订单超发" Busy="busy" Closed="Close" Submit="Approve" SaveLabel="确认批准" SaveDisabled="@(Disabled||string.IsNullOrWhiteSpace(Shipment.OverageReason))">
+ <Feedback Error="@error"/>
+ <p><strong>@T["超发说明"]</strong> @Shipment.OverageReason</p>
+ <table><thead><tr><th>@T["来源订单"]</th><th>@T["产品 / SKU"]</th><th>@T["当前待发"]</th><th>@T["本批数量"]</th><th>@T["超发"]</th></tr></thead>
+ <tbody>@foreach(var l in review.Lines){<tr><td>@l.OrderNumber</td><td>@l.Product · @l.Sku @if(l.OrderItemId is null){<small>@T["随货附加行"]</small>}</td><td>@l.Remaining</td><td>@l.Quantity @l.Unit</td><td>@l.Excess @l.Unit</td></tr>}</tbody></table>
+ </EditDrawer>
+}
+@code{
+ [Parameter,EditorRequired]public Shipment Shipment{get;set;}=null!;
+ [Parameter,EditorRequired]public Actor Actor{get;set;}=null!;
+ [Parameter,EditorRequired]public IReadOnlyList<ShipmentOverageLine> Lines{get;set;}=[];
+ [Parameter]public bool Disabled{get;set;}
+ [Parameter]public EventCallback Changed{get;set;}
+ ShipmentOverageRelease? review;
+ bool busy;
+ string? error;
+ void Open(){error=null;review=new(Shipment.Id,Shipment.Version,Guid.NewGuid(),Lines.ToArray());}
+ void Close(){review=null;error=null;}
+ async Task Approve(){
+  if(busy||review is null||Disabled)return;
+  busy=true;
+  try{await Shipments.ReleaseOverageAsync(review);Close();await Changed.InvokeAsync();}
+  catch(RuleViolation ex){error=ex.Message;}
+  finally{busy=false;}
+ }
+}

@@ -1,0 +1,52 @@
+@page "/system/operations"
+@attribute [Authorize]
+@inject SystemOperationsService Operations
+@inject IFileMaintenance Files
+@inject WorkspaceService Workspace
+@inject ILogger<SystemOperations> Logger
+<WorkspacePageTitle/>
+<div class="heading"><h1>@T["系统设置"]</h1><button class="button" disabled="@busy" @onclick="Load">@T["刷新"]</button></div>
+<InternalTabs Busy="busy"><div class="system-settings"><Feedback Error="@error" Success="@success" Busy="busy"/>
+@if(storage is not null){
+<section class="panel"><div class="panel-head"><h2>@T["存储占用"]</h2></div><div class="panel-body">
+<p>@T["采样时间"]：@storage.Usage.SampledAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")</p>
+<dl class="settings-metrics"><div><dt>@T["已登记文件"]</dt><dd>@storage.Usage.RegisteredFiles · @Bytes(storage.Usage.RegisteredBytes)</dd></div><div><dt>@T["单据附件"]</dt><dd>@Bytes(storage.Usage.AttachmentBytes)</dd></div><div><dt>@T["知识原件"]</dt><dd>@Bytes(storage.Usage.KnowledgeBytes)</dd></div><div><dt>@T["生成文件"]</dt><dd>@Bytes(storage.Usage.OutputBytes)</dd></div><div><dt>@T["派生页图缓存"]</dt><dd>@Bytes(storage.Usage.CacheBytes)</dd></div><div><dt>@T["数据库占用"]</dt><dd>@Bytes(storage.Usage.DatabaseBytes)</dd></div>
+@if(storage.Instance is {} scan){<div><dt>@T["文件目录实际占用"]</dt><dd>@Bytes(scan.FileBytes)</dd></div><div><dt>@T["备份目录占用"]</dt><dd>@Bytes(scan.BackupBytes)</dd></div>}
+</dl><p class="muted">@T["分类占用可能重叠，勿直接相加；页图缓存已计入数据库。删除记录不会立即释放磁盘空间。"]</p>
+@if(storage.Instance is {} sampled){<p class="muted">@T["目录采样时间"]：@sampled.SampledAt.ToLocalTime().ToString("HH:mm:ss") · @T[sampled.Complete?"目录统计完成":"目录统计不完整，仅显示已扫描部分"]</p>}
+<details class="settings-help"><summary>@T["统计说明"]</summary><p class="muted">@T["目录统计每分钟最多更新一次；每目录最多扫描 10 万文件或 3 秒，不跟随符号链接。"]</p></details>
+</div></section>
+}
+@if(canMaintain&&storage is not null){
+<div class="settings-cards">
+<section class="panel"><div class="panel-head"><h2>@T["清理过期派生页图缓存"]</h2></div><div class="panel-body">
+<p>@T["仅清理过期且未在使用的页图缓存，保留业务记录、原件和正式输出。"]</p>
+<label>@T["保留天数"]<input type="number" min="1" max="365" @bind="days" @bind:after="ResetCache" disabled="@busy"/></label><button class="button" disabled="@busy" @onclick="Estimate">@T["估算清理范围"]</button>
+@if(estimate is not null){<p>@T["估算页数 / 字节"]：@estimate.Rows / @estimate.Bytes.ToString("N0")</p><label class="check"><input type="checkbox" @bind="checkedScope" disabled="@busy"/>@T["已核对估算范围，确认清理派生缓存"]</label><button class="button danger" disabled="@(busy||!checkedScope)" @onclick="Execute">@T["执行清理"]</button>}
+</div></section>
+<section class="panel"><div class="panel-head"><h2>@T["无引用文件清理"]</h2></div><div class="panel-body">
+<p>@T["系统每小时自动回收保护期已结束的无引用文件，每次最多 10000 个。解除引用后至少保留 24 小时；历史无引用文件从首次发现起计时。也可手动预估清理，预估 15 分钟内有效，执行前重新检查。"]</p>
+<button class="button" disabled="@busy" @onclick="EstimateFiles">@T["预估影响"]</button>
+@if(filePreview is not null){<p>@filePreview.Files @T["个文件"] · @Bytes(filePreview.Bytes) · @T["有效至"] @filePreview.ExpiresAt.ToLocalTime().ToString("HH:mm:ss")</p><label class="check"><input type="checkbox" @bind="checkedFiles" disabled="@busy"/>@T["已核对范围，确认清理无引用文件"]</label><button class="button danger" disabled="@(busy||!checkedFiles||filePreview.Files==0)" @onclick="ExecuteFiles">@T["执行清理"]</button>}
+</div></section>
+<section class="panel"><div class="panel-head"><h2>@T["业务检索索引"]</h2></div><div class="panel-body"><button class="button" disabled="@busy" @onclick="RetryIndex">@T["重试失败业务索引"]</button><p class="muted">@T["只重新排队失败作业，继续使用现有用户公平调度。"]</p></div></section>
+<section class="panel"><div class="panel-head"><h2>@T["业务事件"]</h2></div><div class="panel-body"><p>@T["业务事件待处理 / 失败"]：@health?.OutboxPending / @health?.OutboxFailed</p><button class="button" disabled="@(busy||health?.OutboxFailed==0)" @onclick="Retry">@T["重试失败业务事件"]</button></div></section>
+</div>
+}
+@if(canAudit){<section class="panel"><div class="panel-body"><a href="settings/audit?maintenance=true">@T["查看维护记录"] →</a><p class="muted">@T["预估、清理、备份和失败重试沿用审计记录。"]</p></div></section>}
+</div></InternalTabs>
+@code{
+ StorageOverview? storage;SystemHealth? health;MaintenanceEstimate? estimate;FileCleanupPreview? filePreview;int days=7;bool busy,canMaintain,canAudit,checkedScope,checkedFiles;string? error,success;
+ static string Bytes(long? value)=>value is null?"—":value>=1099511627776?$"{value/1099511627776d:N1} TiB":value>=1073741824?$"{value/1073741824d:N1} GiB":$"{value/1048576d:N1} MiB";
+ protected override Task OnInitializedAsync()=>Load();
+ void ResetCache(){estimate=null;checkedScope=false;}
+ async Task Read(){var actor=await Workspace.MeAsync();canMaintain=actor.Has("system.maintenance");canAudit=actor.Has("system.audit");storage=await Operations.StorageAsync();health=await Operations.GetAsync();}
+ Task Load()=>Run(async()=>{storage=null;await Read();});
+ Task Estimate()=>Run(async()=>{ResetCache();estimate=await Operations.EstimateAsync(days);});
+ Task Execute()=>Run(async()=>{if(estimate is null||!checkedScope)return;var id=estimate.Id;ResetCache();var result=await Operations.ExecuteAsync(id);success=T.Format("实际移除 {0} 页缓存。",result.Removed);await Read();});
+ Task EstimateFiles()=>Run(async()=>{filePreview=null;checkedFiles=false;filePreview=await Files.EstimateAsync();});
+ Task ExecuteFiles()=>Run(async()=>{if(filePreview is null||!checkedFiles)return;var id=filePreview.Id;filePreview=null;checkedFiles=false;var result=await Files.ExecuteAsync(id);success=T.Format("已删除 {0} 个文件，失败 {1} 个。",result.Removed,result.Failed);await Read();});
+ Task RetryIndex()=>Run(async()=>{await Operations.RetryBusinessIndexAsync();success="已安排失败业务索引重试。";await Read();});
+ Task Retry()=>Run(async()=>{await Operations.RetryEventsAsync();success="已安排失败业务事件重试。";await Read();});
+ async Task Run(Func<Task> work){if(busy)return;busy=true;error=success=null;try{await work();}catch(RuleViolation ex){error=ex.Message;}catch(Exception ex){Logger.LogWarning(ex,"System maintenance failed");error="维护操作未完成，请刷新记录后检查服务日志。";}finally{busy=false;}}
+}

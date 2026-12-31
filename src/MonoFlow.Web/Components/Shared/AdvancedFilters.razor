@@ -1,0 +1,10 @@
+<details class="advanced-filters" open="@(ActiveCount>0)">
+    <summary>@T["更多筛选"] @if(ActiveCount>0){<span class="tag">@ActiveCount</span>}<span aria-hidden="true">⌄</span></summary>
+    <div class="advanced-filter-fields">@ChildContent</div>
+</details>
+@if(ActiveCount>0&&Summary is not null){<div class="selected-filters" aria-label='@T["已选条件"]'>@Summary</div>}
+@code {
+    [Parameter] public int ActiveCount {get;set;}
+    [Parameter] public RenderFragment? ChildContent {get;set;}
+    [Parameter] public RenderFragment? Summary {get;set;}
+}

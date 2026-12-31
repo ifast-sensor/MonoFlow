@@ -1,0 +1,114 @@
+@inject ContractInvoiceService Invoices
+<section class="panel">
+ <div class="panel-head">
+  <h2>@T["开票记录"] @if(ledger is {Balance:var b}){@if(b.Revision>0){<span>· R@(b.Revision)</span>} <span class="tag">@T[b.Status]</span>}</h2>
+  @if(ledger?.Balance.Gross>0&&(ledger.Balance.Remaining is null or >0)&&Can("record")){
+   <button type="button" class="button primary" disabled="@(Disabled||busy||input!=null)" @onclick="()=>Begin(null)">@T[ledger.Balance.Remaining.HasValue?"登记开票":"确认历史已开票金额"]</button>
+  }
+ </div>
+ <div class="panel-body">
+ @if(error is not null){<p class="error" role="alert">@error</p>}
+ @if(ledger is null){
+  @if(error is null){<p class="muted">@T[loading?"加载中":"合同签署后可登记开票。"]</p>}
+ }else if(ledger.Balance.Gross is null){
+  <p>@T["请先核实合同总额。"]</p>
+ }else{
+  @if(!ledger.Balance.Remaining.HasValue){<p>@T["请先确认历史已开票金额，不含本次开票。此前没开过票就填 0。"]</p>}
+  else{
+  <div class="actions">
+   <strong>@T["已开票"] ¥@SalesUi.Money(ledger.Balance.Invoiced)</strong>
+   @if(ledger.Balance.Remaining<0){<strong class="error-text">@T["开票超额"] ¥@SalesUi.Money(-ledger.Balance.Remaining)</strong>}
+   else{<span>@T["剩余可开"] ¥@SalesUi.Money(ledger.Balance.Remaining)</span>}
+   <span>@T[Order is null?"合同总额":"订单总额"] ¥@SalesUi.Money(ledger.Balance.Gross)</span>
+  </div>
+  }
+  <p class="muted">@T["按已登记的发票统计，不影响回款或发货。登记和冲销仅更新记录，不会开具或作废发票。"]</p>
+  @if(input is not null){
+   <fieldset disabled="@(busy||Disabled||preview!=null)">
+    <legend>@T[input.Operation=="opening"?"确认历史已开票金额":input.Operation=="record"?"登记开票":"冲销开票"]</legend>
+    @if(input.ReversalOf is Guid source){
+     var row=ledger.Records.Single(r=>r.Id==source);
+     <p>@row.IssuedDate?.ToString("yyyy-MM-dd") · @row.InvoiceNumber · ¥@SalesUi.Money(row.Amount) · @row.CreatedByName @row.Note</p>
+    }
+    <div class="form-grid">
+     @if(input.Operation=="opening"){
+      <label>@T["此前开票总额（不含本次）"]<input type="number" min="0" step="0.01" @bind="input.Amount"/></label>
+     }else if(input.Operation=="record"){
+      <label>@T["本次开票金额（含税）"]<input type="number" min="0.01" step="0.01" @bind="input.Amount"/></label>
+      <label>@T["开票日期"]<input type="date" @bind="input.IssuedDate"/></label>
+      <label>@T["发票号码"]<input @bind="input.InvoiceNumber" maxlength="100"/></label>
+     }
+     <label>@T[input.Operation=="reverse"?"冲销原因":"备注"]<input @bind="input.Note" maxlength="1000"/></label>
+     @if(Files.Count>0){
+      <label>@T["开票凭证"]<select @bind="input.AttachmentId"><option value="">@T["不关联附件"]</option>
+       @foreach(var file in Files.Where(x=>x.RemovedAt is null&&x.ReplacedById is null)){<option value="@file.Id">@file.Name</option>}
+      </select></label>
+     }
+    </div>
+   </fieldset>
+   @if(preview is not null){
+    <p><strong>@preview.Number · @preview.Customer</strong> · @T["已开票"] @(input.Operation=="opening"?T["待核实"]:"¥"+SalesUi.Money(preview.Before)) →
+    @if(preview.Original?.Opening==true){@T["待核实"]}else{<span>¥@SalesUi.Money(preview.After) · @T["剩余可开"] ¥@SalesUi.Money(preview.Gross-preview.After)</span>}</p>
+   }
+   <div class="actions">
+    <button type="button" class="button" disabled="@busy" @onclick="Cancel">@T["取消"]</button>
+    <button type="button" class="button primary" disabled="@(busy||Disabled)" @onclick="Submit">@T[preview is null?"核对修改":"确认保存"]</button>
+   </div>
+  }
+ }
+ </div>
+ @if(ledger is {Records.Count:>0}){
+  <div class="table-wrap"><table>
+   <thead><tr><th>@T["开票日期"]</th><th>@T["发票号码"]</th><th class="right">@T["金额"]</th><th>@T["备注"] / @T["开票凭证"]</th><th>@T["操作人"]</th><th></th></tr></thead>
+   <tbody>@foreach(var row in ledger.Records){
+    <tr>
+     <td class="nowrap">@(row.IssuedDate?.ToString("yyyy-MM-dd")??T[row.Opening?"历史已开票金额":"冲销开票"]) @if(row.Revision>0){<small>R@(row.Revision)</small>}</td>
+     <td>@row.InvoiceNumber @if(row.Reversed){<span class="tag">@T["已冲销"]</span>}</td>
+     <td class="right nowrap">@(row.ReversalOf.HasValue?"−":"")@SalesUi.Money(row.Amount)</td>
+     <td>@row.Note @if(row.OrderEvidence&&Order is null){<small>@T["凭证保留在来源订单"]</small>} @if(row.AttachmentId is Guid id){<small>@Files.FirstOrDefault(x=>x.Id==id)?.Name</small>}</td>
+     <td>@row.CreatedByName <small>@row.CreatedAt.ToUniversalTime().AddHours(8).ToString("yyyy-MM-dd HH:mm")</small></td>
+     <td>@if(!row.Reversed&&row.ReversalOf is null&&Can("reverse")){<button type="button" class="button" disabled="@(Disabled||busy||input!=null)" @onclick="()=>Begin(row.Id)">@T["冲销"]</button>}</td>
+    </tr>
+   }</tbody>
+  </table></div>
+ }
+</section>
+@code {
+ [Parameter]public SalesDocument? Order{get;set;}
+ [Parameter]public Contract Contract{get;set;}=null!;
+ [Parameter,EditorRequired]public Actor Actor{get;set;}=null!;
+ [Parameter]public IReadOnlyList<DocumentAttachment> Files{get;set;}=[];
+ [Parameter]public bool Disabled{get;set;}
+ [Parameter]public EventCallback Changed{get;set;}
+ InvoiceLedger? ledger;
+ ContractInvoiceInput? input;
+ InvoiceChange? preview;
+ bool busy,loading=true;
+ string? error;
+ Guid key;
+ bool Can(string action)=>Order is not null?
+  ResourceAuthorization.For("order",Order.Access).Can(Actor,SettlementTarget.Permissions(action,"invoice")):
+  ResourceAuthorization.For(Contract).Can(Actor,ContractInvoiceService.Permissions(action));
+ protected override async Task OnInitializedAsync(){
+  try{ledger=Order is null?await Invoices.GetAsync(Contract.Id):await Invoices.GetOrderAsync(Order.Id);}
+  catch(RuleViolation e){error=e.Message;}
+  finally{loading=false;}
+ }
+ void Begin(Guid? reverse){
+  var opening=ledger?.Balance.Remaining is null;
+  input=new(){OrderId=Order?.Id,ContractId=Contract?.Id??Guid.Empty,Version=Order?.Version??Contract!.Version,Operation=reverse.HasValue?"reverse":opening?"opening":"record",
+   ReversalOf=reverse,IssuedDate=reverse.HasValue||opening?null:BusinessDate.Today};
+  key=Guid.NewGuid();error=null;
+ }
+ void Cancel(){input=null;preview=null;error=null;}
+ async Task Submit(){
+  if(Disabled||busy||input is null)return;
+  error=null;busy=true;
+  try{
+   if(preview is null){preview=await Invoices.PreviewAsync(input);return;}
+   await Invoices.SaveAsync(input,key);
+   Cancel();await Changed.InvokeAsync();
+  }catch(RuleViolation e){error=e.Message;preview=null;}
+  finally{busy=false;}
+ }
+}

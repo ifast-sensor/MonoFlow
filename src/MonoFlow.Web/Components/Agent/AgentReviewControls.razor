@@ -1,0 +1,21 @@
+<div class="agent-review-controls">
+@if(!ApprovalReady){<p class="muted review-readiness">@T["提案尚未请求审批，请让小易继续核对。"]</p>}
+@if(!string.IsNullOrEmpty(ConfirmationBlockedReason)){<p class="muted" role="status">@T[ConfirmationBlockedReason]</p>}
+<label class="check"><input type="checkbox" @bind="reviewed" disabled="@(Busy||Blocked)"/>@ReviewText</label>
+<div class="actions"><button class="button primary" disabled="@(Busy||Blocked||!reviewed||!ApprovalReady)" @onclick="Confirm">@ConfirmText</button><button class="button" disabled="@Busy" @onclick="Cancel">@T["取消提案"]</button></div>
+</div>
+@code {
+    [Parameter,EditorRequired] public string ReviewKey {get;set;}="";
+    [Parameter,EditorRequired] public string ReviewText {get;set;}="";
+    [Parameter,EditorRequired] public string ConfirmText {get;set;}="";
+    [Parameter] public bool Busy {get;set;}
+    [Parameter] public EventCallback Confirmed {get;set;}
+    [Parameter] public EventCallback Cancelled {get;set;}
+    [Parameter] public bool ApprovalReady {get;set;}
+    [CascadingParameter(Name="ConfirmationBlockedReason")] public string? ConfirmationBlockedReason {get;set;}
+    bool Blocked=>!string.IsNullOrEmpty(ConfirmationBlockedReason);
+    bool reviewed;string? loaded;
+    protected override void OnParametersSet(){if(loaded!=ReviewKey){loaded=ReviewKey;reviewed=false;}}
+    Task Confirm()=>!Busy&&!Blocked&&reviewed&&ApprovalReady?Confirmed.InvokeAsync():Task.CompletedTask;
+    Task Cancel()=>!Busy?Cancelled.InvokeAsync():Task.CompletedTask;
+}

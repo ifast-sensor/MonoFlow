@@ -1,0 +1,93 @@
+@inject AttachmentService Attachments
+<section class="panel price-panel attachment-panel"><div class="panel-head"><h2>@T["附件"]</h2>@if(!UploadOnly&&Target.Kind=="contract"&&Can("read")&&Can("remove")){<button type="button" class="button" disabled="@(busy||Disabled)" @onclick="PreviewCleanup">@T["清理历史附件"]</button>}<small>@T[Target.Kind switch{"contract"=>"随合同版本保留","quotation"=>"随报价版本保留","order"=>"随订单保留",_=>"随本批发货保留"}]</small></div><div class="panel-body">
+<Feedback Error="@error" Success="@success" Busy="busy"/>
+@if(Disabled){<p class="muted">@T["请先保存单据修改，再处理附件。"]</p>}
+@if(Can("upload")&&Uploadable&&Categories.Any()){<fieldset disabled="@(busy||Disabled)"><div class="form-grid"><label>@T["附件类型"]<select aria-label='@T["附件类型"]' @bind="category">@foreach(var k in Categories){<option value="@k">@T[k]</option>}</select></label><label>@T["附件说明"]<input aria-label='@T["附件说明"]' @bind="description" maxlength="500" placeholder='@T["例如：客户确认件、签收回单"]'/></label></div>
+@if(Target.Kind=="contract"&&category=="合同正文"){<p class="muted">@T["公司模板或客户提供的合同选“合同正文”，双方签字盖章后的文件选“已签合同”。"]</p>}
+@if(Target.Kind=="shipment"){@if(Amounts){<label class="check"><input type="checkbox" @bind="sensitive"/>@T["含价格或商业条款，仅金额授权用户可见"]</label>}@if(!sensitive){<label class="check attachment-check"><input type="checkbox" @bind="checkedContent"/>@T["已核对附件内容，不含价格及其他商业条款"]</label>}}else{<p class="muted">@T["此类附件按商业资料管理，查看原件需要对应单据的金额与附件权限。"]</p>}
+<FileSourcePicker @ref="picker" Disabled="@(busy||Disabled)" Accept=".pdf,.docx,.xlsx,.png,.jpg,.jpeg" Hint='@T["PDF / DOCX / XLSX / PNG / JPEG · 单个最多 50 MB"]' Selected="SelectAsync"/>
+@if(selected is not null){
+ <div class="attachment-upload-selection">
+  <span>@T["已选择："]@selected.Name · @((selected.Size/1024d).ToString("N1")) KB</span>
+  <button type="button" class="button primary" disabled="@(busy||Disabled)" @onclick="Upload">@T["上传附件"]</button>
+ </div>
+}
+</fieldset>}
+@if(!UploadOnly){
+@if(!Can("read")){<EmptyState Title="当前账号未获附件查看权限。"/>}else if(!busy&&error is null&&!files.Any(f=>f.RemovedAt is null)){<EmptyState Title="本单据尚未上传附件"/>}
+@foreach(var f in files.Where(f=>f.RemovedAt is null)){<article class="attachment-entry" @key="f.Id"><div class="attachment-info"><strong>@f.Name</strong> <span class="tag">@T[f.Category]</span> @if(f.ContainsPrices){<span class="tag amber">@T["商业资料"]</span>} @if(f.Evidence){<span class="tag green">@T[Target.Kind=="contract"?"合同凭证 · 已保留":"签收凭证 · 已保留"]</span>}@if(f.ReplacedById is not null){<span class="tag">@T["已替换"]</span>}
+@if(f.ReplacedById is not null){<small>@T["新凭证"] · @f.ReplacementName · @f.ReplacedByName · @f.ReplacedAt?.ToLocalTime().ToString("yyyy-MM-dd HH:mm") · @f.ReplacementReason</small>}
+@if(!string.IsNullOrWhiteSpace(f.Description)){<p>@f.Description</p>}<small>@f.CreatedByName · @f.CreatedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm") · @((f.Size/1024d).ToString("N1")) KB</small>
+</div>
+<div class="actions">@if(f.Previewable){<a class="button" href="attachments/@f.Id/preview" target="_blank" rel="noopener">@T["预览"]</a>}<FileDownload Url="@($"files/attachments/{f.Id}/download")" Label="下载原件"/>
+@if(!f.Evidence&&f.ReplacedById is null&&Can("remove")&&Mutable&&!(Target.Kind=="quotation"&&Status=="accepted")){<button class="button danger" disabled="@(busy||Disabled)" @onclick="()=>BeginRemove(f)">@T["移除"]</button>}
+@if(CanReplace(f)){<button type="button" class="button" disabled="@(busy||Disabled)" @onclick="()=>BeginReplace(f)">@T[ReplacementLabel]</button>}
+@if(f.ReplacedById is not null&&Can("remove")&&!Historical){@if(!f.Evidence){<button type="button" class="button danger" disabled="@(busy||Disabled)" @onclick="()=>BeginCleanReplaced(f)">@T["清理旧文件"]</button>}else{<small>@T["仍有凭证引用，暂不能清理"]</small>}}
+@if(Target.Kind=="shipment"&&Status=="received"&&f.Category=="签字回单"&&!f.Evidence&&f.ReplacedById is null&&Authorization.Can(Actor,"shipment.receive")){<button class="button" disabled="@(busy||Disabled)" @onclick="()=>BeginReceipt(f)">@T["关联为签收凭证"]</button>}</div></article>}
+@if(pending is not null){<div class="attachment-confirm"><h3>@T[replacing?(ReplacementLabel):cleaning?"清理旧文件":linkReceipt?"关联签收凭证":"移除附件"]：@pending.Name</h3>@if(replacing){
+@if(ReplaceWithUpload){<FileSourcePicker @ref="replacementPicker" Disabled="@(busy||Disabled)" Accept=".pdf,.docx,.xlsx,.png,.jpg,.jpeg" Selected="SelectReplacementAsync"/>@if(replacementFile is not null){<p>@T["已选择："]@replacementFile.Name</p>}<p class="muted">@T[Status=="draft"?"新文件沿用旧件类别，替换后合同仍为草稿。":"上传新的签署件或合同正文；旧文件保留，类别沿用旧件。"]</p>}else{<label>@T["新凭证"]<select @bind="replacementId"><option value="@Guid.Empty">@T["选择已上传的同类附件"]</option>@foreach(var file in files.Where(f=>f.Id!=pending.Id&&f.Category==pending.Category&&!f.Evidence&&f.RemovedAt is null&&f.ReplacedById is null)){<option value="@file.Id">@file.Name</option>}</select></label>}
+@if(Status!="draft"){<p class="muted">@T["请核对新旧文件属于同一份凭证。重新签约或变更业务内容须办理相应业务。"]</p>}
+}
+@if(cleaning){<p class="muted">@T["清理后无法恢复；替换记录保留。文件无其他引用后由回收任务释放空间。"]</p>}
+@if(linkReceipt){<p>@T["关联后保留原件，不可移除；不改变原签收人和签收日期。"]</p>}else{<label>@T[replacing?"替换原因":cleaning?"清理原因":"移除原因"]<input aria-label='@T[replacing?"替换原因":cleaning?"清理原因":"附件移除原因"]' @bind="reason" @bind:event="oninput" maxlength="500"/></label>@if(!replacing&&!cleaning){<p class="muted">@T["移除后不可恢复，附件列表不保留旧条目；操作记入审计，无其他引用的文件由回收任务释放空间。"]</p>}}<div class="actions"><button class="button primary" disabled="@(busy||Disabled||replacing&&(ReplaceWithUpload?replacementFile is null:replacementId==Guid.Empty)||!linkReceipt&&string.IsNullOrWhiteSpace(reason))" @onclick="Confirm">@T[replacing?(Status=="archived"?"确认更正":"确认替换"):cleaning?"确认清理旧文件":linkReceipt?"确认关联":"确认移除"]</button><button class="button" disabled="@busy" @onclick="()=>pending=null">@T["取消"]</button></div></div>}
+}
+</div></section>
+@if(cleanup is not null){<DocumentActionDialog Title="清理历史附件" Error="@error" Busy="busy" Closed="()=>cleanup=null">
+<p>@T["可清理旧版本中未作为凭证的附件，以及已移除附件。合同版本记录和当前有效附件保留。"]</p>
+@foreach(var item in cleanup.Items){<label class="check"><input type="checkbox" checked="@cleanupIds.Contains(item.File.Id)" disabled="@(busy||!item.CanRemove)" @onchange="e=>ChooseCleanup(item.File.Id,e)"/>@($"R{item.Revision}") · @item.File.Name <small>@T[item.CanRemove?"可清理":item.RetainReason]</small></label>}
+<p class="muted">@T["清理后无法恢复；其他资料仍引用的文件不会删除，释放空间由文件回收任务延后完成。"]</p>
+<div class="actions"><button class="button" disabled="@busy" @onclick="()=>cleanup=null">@T["取消"]</button><button class="button danger" disabled="@(busy||Disabled||cleanupIds.Count==0)" @onclick="CleanFiles">@T.Format("确认清理 {0} 项",cleanupIds.Count)</button></div>
+</DocumentActionDialog>}
+@code{
+ [Parameter,EditorRequired]public AttachmentTarget Target{get;set;}=null!;[Parameter,EditorRequired]public Actor Actor{get;set;}=null!;[Parameter,EditorRequired]public ResourceAuthorization Authorization{get;set;}=null!;[Parameter]public long Version{get;set;}[Parameter]public string Status{get;set;}="";[Parameter]public bool Historical{get;set;}[Parameter]public bool DraftEditable{get;set;}=true;[Parameter]public bool DirectArchive{get;set;}[Parameter]public Guid? ApprovedBodyFileId{get;set;}[Parameter]public Guid? SignedFileId{get;set;}[Parameter]public bool Disabled{get;set;}[Parameter]public bool UploadOnly{get;set;}[Parameter]public EventCallback<bool> BusyChanged{get;set;}[Parameter]public string? UploadCategory{get;set;}[Parameter]public EventCallback<string> Changed{get;set;}
+ IReadOnlyList<DocumentAttachment> files=[];IBrowserFile? selected;DocumentAttachment? pending;FileSourcePicker? picker;string? selectedInput;Guid commandKey;string category="",description="",reason="";string? error,success;bool busy,sensitive,checkedContent,linkReceipt,replacing,cleaning;Guid replacementId;Actor? loadedActor;AttachmentTarget? loadedTarget;long loadedVersion=-1;FileSourcePicker? replacementPicker;IBrowserFile? replacementFile;string? replacementInput;
+ [Parameter]public bool AllowPrices{get;set;}=true;
+ bool Amounts=>AllowPrices&&Authorization.Can(Actor,(Target.Kind=="shipment"?"order":Target.Kind)+".amount.read");
+ bool Can(string p)=>Authorization.Can(Actor,Target.Kind+".attachment."+p)&&(Target.Kind=="shipment"||Amounts);
+ IEnumerable<string> Categories=>AttachmentKinds.Uploadable(Target.Kind,Status).Where(k=>UploadCategory is null||k==UploadCategory);
+ bool ReplaceWithUpload=>Status is "draft" or "archived";
+ string ReplacementLabel=>Status switch{"draft"=>"替换文件","archived"=>"更正凭证",_=>"替换凭证"};
+ bool Uploadable=>Mutable||!Historical&&Target.Kind=="contract"&&Status=="archived";
+ bool Mutable=>!Historical&&(Target.Kind switch{"contract"=>Status is "draft" or "approved" or "signed","quotation"=>Status is "draft" or "issued" or "accepted","order"=>Status is "draft" or "confirmed",_=>Status is "draft" or "posted" or "received"});
+ protected override async Task OnParametersSetAsync(){if(loadedTarget==Target&&loadedVersion==Version&&ReferenceEquals(loadedActor,Actor))return;loadedActor=Actor;loadedTarget=Target;loadedVersion=Version;ClearSelection();pending=null;category=Categories.FirstOrDefault()??"";sensitive=Amounts;checkedContent=false;description="";await Reload();}
+ async Task Reload(){files=[];if(Can("read"))try{files=await Attachments.ListAsync(Target);}catch(RuleViolation ex){error=ex.Message;}}
+ void ClearSelection(){selected=null;if(selectedInput is not null)picker?.Release(selectedInput);selectedInput=null;}
+ void ClearReplacement(){replacementFile=null;if(replacementInput is not null)replacementPicker?.Release(replacementInput);replacementInput=null;}
+ Task SelectAsync(FileSelectionBatch batch)
+ {
+  error=success=null;
+  if(busy||Disabled||batch.Files.Count!=1){picker?.Release(batch.InputId);return Task.CompletedTask;}
+  var file=batch.Files[0];
+  if(file.Size<=0||file.Size>AttachmentService.MaximumBytes){error="请选择非空且不超过 50 MB 的文件。";picker?.Release(batch.InputId);return Task.CompletedTask;}
+  ClearSelection();selected=file;selectedInput=batch.InputId;commandKey=Guid.NewGuid();return Task.CompletedTask;
+ }
+ Task SelectReplacementAsync(FileSelectionBatch batch)
+ {
+  error=success=null;
+  if(busy||Disabled||batch.Files.Count!=1){replacementPicker?.Release(batch.InputId);return Task.CompletedTask;}
+  var file=batch.Files[0];
+  if(file.Size<=0||file.Size>AttachmentService.MaximumBytes){error="请选择非空且不超过 50 MB 的文件。";replacementPicker?.Release(batch.InputId);return Task.CompletedTask;}
+  ClearReplacement();replacementFile=file;replacementInput=batch.InputId;commandKey=Guid.NewGuid();return Task.CompletedTask;
+ }
+
+ async Task Upload(){if(busy||Disabled||selected is null)return;busy=true;error=success=null;try{await BusyChanged.InvokeAsync(true);await using var stream=selected.OpenReadStream(AttachmentService.MaximumBytes);await Attachments.UploadAsync(new(Target,Version,commandKey,category,description,sensitive,checkedContent),selected.Name,stream);ClearSelection();await Changed.InvokeAsync("附件已上传，单据状态未改变");await Reload();}catch(RuleViolation ex){error=ex.Message;}catch(IOException){error="文件读取失败或超过 50 MB，请重新选择。";}finally{busy=false;await BusyChanged.InvokeAsync(false);}}
+ void BeginRemove(DocumentAttachment f){pending=f;linkReceipt=replacing=cleaning=false;reason="";commandKey=Guid.NewGuid();error=success=null;}
+ void BeginReceipt(DocumentAttachment f){pending=f;replacing=cleaning=false;linkReceipt=true;commandKey=Guid.NewGuid();error=success=null;}
+ bool CanReplace(DocumentAttachment file)
+ {
+  if(Historical||file.ReplacedById is not null||!Can("read")||!Can("remove")||!Can("upload"))return false;
+  if(Target.Kind=="shipment")return Status=="received"&&Authorization.Can(Actor,"shipment.receive");
+  if(Target.Kind=="contract"&&Status=="draft")return DraftEditable&&AttachmentService.IsDraftReplacementFile(file);
+  if(Target.Kind!="contract"||Status is not ("approved" or "signed" or "archived"))return false;
+  if(DirectArchive&&file.Category is "合同正文" or "签署件"&&(file.Category=="合同正文"?ApprovedBodyFileId is null:SignedFileId is null))return Authorization.Can(Actor,"contract.archive");
+  if(file.Evidence)return Authorization.Can(Actor,Status=="approved"||file.Category=="合同正文"?"contract.approve":"contract.sign");
+  return false;
+ }
+ void BeginReplace(DocumentAttachment file){BeginRemove(file);replacing=true;replacementId=Guid.Empty;ClearReplacement();}
+ void BeginCleanReplaced(DocumentAttachment file){BeginRemove(file);cleaning=true;}
+ async Task Confirm(){if(busy||Disabled||pending is null)return;busy=true;error=success=null;try{var linking=linkReceipt;var result=replacing?(Status=="draft"?"文件已替换":Status=="archived"?"凭证已更正":"凭证已替换"):cleaning?"旧凭证文件已清理":linking?"签收凭证已关联并保留原件":"附件已移除，操作已记入审计";if(replacing&&ReplaceWithUpload){if(replacementFile is null)return;await using var stream=replacementFile.OpenReadStream(AttachmentService.MaximumBytes);await Attachments.ReplaceWithFileAsync(new(pending.Id,Version,commandKey,reason),replacementFile.Name,stream);ClearReplacement();}else if(replacing)await Attachments.ReplaceAsync(new(pending.Id,replacementId,Version,commandKey,reason));else if(cleaning)await Attachments.CleanupReplacedAsync(new(Target,pending.Id,Version,commandKey,reason));else if(linking)await Attachments.LinkReceiptAsync(new(Target.Id,Version,commandKey,pending.Id));else await Attachments.RemoveAsync(new(pending.Id,Version,commandKey,reason));pending=null;await Changed.InvokeAsync(result);await Reload();}catch(RuleViolation ex){error=ex.Message;}catch(IOException){error="文件读取失败或超过 50 MB，请重新选择。";}finally{busy=false;}}
+ AttachmentCleanup? cleanup;HashSet<Guid> cleanupIds=[];Guid cleanupKey;
+ async Task PreviewCleanup(){if(busy||Disabled)return;busy=true;error=null;try{cleanup=await Attachments.PreviewContractCleanupAsync(Target.Id);cleanupIds=[];cleanupKey=Guid.NewGuid();}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}}
+ void ChooseCleanup(Guid id,ChangeEventArgs e){if(e.Value is true)cleanupIds.Add(id);else cleanupIds.Remove(id);cleanupKey=Guid.NewGuid();}
+ async Task CleanFiles(){if(cleanup is null||busy||Disabled||cleanupIds.Count==0)return;busy=true;error=null;try{await Attachments.CleanupContractAsync(new(cleanup.Id,cleanup.Version,cleanupIds.Order().ToArray(),cleanupKey));cleanup=null;await Changed.InvokeAsync("历史附件已清理，合同与凭证保留");await Reload();}catch(RuleViolation ex){error=ex.Message;cleanup=null;}finally{busy=false;}}
+}

@@ -1,0 +1,11 @@
+@using System.Text.Json
+@if(data is not null){<section class="panel proposal-card agent-proposal-card"><div class="panel-head"><h3>@T["关联文档原件"]</h3><span class="tag">@T[AgentProposalPresentation.State(Proposal)]</span></div><div class="panel-body"><p>@if(data.SourceNumber is not null){<span>@data.SourceNumber · </span>}<strong>@data.Filename</strong> → @data.Number · @T[data.Category]</p><p>@data.Description</p><p class="muted" style="overflow-wrap:anywhere">SHA-256：@data.Sha256</p><p class="muted">@T["保留上传原件，不修改文件内容；关联签署件不会自动登记签署。"]</p>
+@if(ShowControls&&AgentProposalPresentation.CanReview(Proposal)){<AgentReviewControls ApprovalReady="Proposal.ApprovalReady" ReviewKey="@(Proposal.Id+"/"+Proposal.Hash)" Busy="Busy" ReviewText='@T["我已核对原件、目标单据、版本和附件类别"]' ConfirmText='@T["确认关联原件"]' Confirmed="Confirmed" Cancelled="Cancelled"/>}
+else if(ShowControls&&Proposal.State=="confirmed"){<a class="button" href="@Url">@T["查看单据 →"]</a>}
+</div></section>}
+@code{
+ [Parameter,EditorRequired]public AgentProposal Proposal{get;set;}=null!;[Parameter]public bool Busy{get;set;}[Parameter]public bool ShowControls{get;set;}=true;[Parameter]public EventCallback Confirmed{get;set;}[Parameter]public EventCallback Cancelled{get;set;}
+ AgentFileAttachmentPreview? data;
+ protected override void OnParametersSet(){data=JsonSerializer.Deserialize<AgentFileAttachmentPreview>(Proposal.PreviewJson);}
+ string Url=>"/"+(data!.Kind switch{"quotation"=>"quotations","order"=>"orders","contract"=>"contracts",_=>"shipments"})+"/"+data.Id;
+}

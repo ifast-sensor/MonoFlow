@@ -1,0 +1,49 @@
+@inherits WorkspaceListComponentBase<LoanQuery>
+@page "/loans"
+@attribute [Authorize]
+@inject LoanService Service
+@inject WorkspaceService Workspace
+@inject NavigationManager Navigation
+<WorkspacePageTitle/>
+<DocumentHeader Kind="loan" ShowTypeBadge="false"><Title>@T["租借台账"]</Title><Metadata>@T["记录借用或租用设备的交出及归还情况；不占用库存，也不影响订单交付。"]</Metadata><Actions>@if(canWrite){<button type="button" class="button primary" disabled="@busy" @onclick="()=>creating=true">@T["＋ 登记租借"]</button>}</Actions></DocumentHeader>
+<InternalTabs Busy="busy">
+<Feedback Error="@(creating?null:error)" Success="@success" Busy="@busy"/>
+<CustomerListContext CustomerId="CustomerId" ClearHref="loans"/>
+<section class="panel doc-panel @DocumentTypeUi.Css("loan")">
+<form @onsubmit="Search" @onsubmit:preventDefault><fieldset disabled="@busy" class="filters list-filters">
+<label class="filter-search">@T["搜索"]<input class="search" aria-label='@T["搜索租借记录"]' placeholder='@T["单号、客户、租借人或产品"]' @bind="query.Search" @bind:event="oninput" maxlength="100"/></label>
+<label>@T["用途"]<select aria-label='@T["租借用途"]' @bind="query.Purpose"><option value="all">@T["全部"]</option><option value="borrow">@T["借用"]</option><option value="rental">@T["租用"]</option></select></label>
+<label>@T["状态"]<select aria-label='@T["租借状态"]' @bind="query.Status"><option value="all">@T["全部状态"]</option><option value="open">@T["租借中"]</option><option value="overdue">@T["已逾期"]</option><option value="returned">@T["已归还"]</option><option value="closed">@T["已结束"]</option></select></label>
+<button class="button primary" type="submit">@T["查询"]</button><button class="button" type="button" @onclick="Reset">@T["重置"]</button>
+</fieldset></form>
+<ListDeleteActions Kind="loan" Selection="selection" Changed="RefreshSelection" Deleted="Load" Actor="actor"/>
+<div class="table-wrap"><table><thead><tr>@if(CanDelete){<th class="selection-cell"><ListSelectAll Checked="selection.All" Partial="@(selection.Count>0&&!selection.All)" Disabled="@(busy||selection.Busy||selection.Page.Count==0)" Changed="selection.ToggleAll"/></th>}<th>@T["租借单号"]</th><th>@T["客户"]</th><th>@T["租借物品"]</th><th>@T["借出 / 应还"]</th><th>@T["租借 / 未还"]</th><th>@T["状态"]</th><th>@T["经办人"]</th></tr></thead><tbody>
+@foreach(var item in result.Items){<tr @key="item.Id">@if(CanDelete){<td class="selection-cell nowrap"><input class="list-checkbox" type="checkbox" aria-label="@T.Format("选择 {0}",item.Number)" checked="@selection.Contains(item.Id)" disabled="@(busy||selection.Busy)" @onchange="e=>selection.Toggle(item.Id,(bool)e.Value!)"/></td>}<td class="nowrap doc-number"><DocumentTypeBadge Kind="loan" Compact="true"/> <a class="text-link mono" href="@DocumentNavigation.Link($"loans/{item.Id}",ListOrigin(Navigation.ToBaseRelativePath(Navigation.Uri)))">@item.Number</a><small>@T[LoanPurposes.Label(item.Purpose)]</small></td><td class="text-cell">@if(actor?.Has("customer.view")==true&&item.CustomerId!=Guid.Empty){<a class="text-link" href="customers/@item.CustomerId">@item.CustomerName</a>}else{@item.CustomerName}</td><td class="text-cell loan-product-summary"><span title="@item.ProductDetails">@(item.ProductSummary.Length>0?item.ProductSummary:"—")</span></td><td class="nowrap">@item.LoanDate.ToString("yyyy-MM-dd") / @item.DueDate.ToString("yyyy-MM-dd")</td><td class="text-cell short-text-cell">@item.QuantitySummary / @(item.OutstandingSummary.Length>0?item.OutstandingSummary:"—")</td><td><span class="tag @(LoanUi.Tag(item))">@T[LoanUi.Summary(item)]</span></td><td class="nowrap">@item.HandlerName</td></tr>}
+</tbody></table></div>
+@if(!busy&&string.IsNullOrEmpty(error)&&result.Items.Count==0){<EmptyState Title='@(query.Search.Length>0||query.Status!="all"?"没有符合条件的租借记录":"暂无可查看的租借记录")' Description="借用或租用实物时登记，归还后保留记录。"/>}
+<ListPager Total="result.Total" Page="result.Page" PageSize="result.PageSize" Busy="busy" PageChanged="Go" PageSizeChanged="Resize"/>
+</section>
+</InternalTabs>
+@if(creating){<LoanEditDrawer ContractId="ContractId" Saved="Created" Closed="()=>creating=false"/>}
+@code{
+ protected override bool ListScrollReady=>!busy;
+ [SupplyParameterFromQuery(Name="view")]public Guid? ReturnView{get;set;}
+ [SupplyParameterFromQuery(Name="status")]public string? StatusFilter{get;set;}
+ [SupplyParameterFromQuery(Name="customer")]public Guid? CustomerId{get;set;}
+ [SupplyParameterFromQuery(Name="contract")]public Guid? ContractId{get;set;}
+ [SupplyParameterFromQuery(Name="create")]public bool Create{get;set;}
+ Actor? actor;bool creating,busy;string? error,success;PageResult<LoanPageItem> result=new([],0,1,20);
+ BulkSelection selection=new();
+ bool canWrite=>actor?.Has("loan.write")==true;
+ bool CanDelete=>actor is not null&&actor.Has("loan.view")&&DeleteKinds.CanRemove(actor,"loan",true);
+ protected override async Task OnInitializedAsync(){try{actor=await Workspace.MeAsync();}catch(RuleViolation ex){error=ex.Message;}}
+ bool routeLoaded;Guid? loadedContract,loadedCustomer,loadedReturnView;bool loadedCreate;string? loadedStatus;
+ protected override async Task OnParametersSetAsync(){if(routeLoaded&&loadedContract==ContractId&&loadedCustomer==CustomerId&&loadedCreate==Create&&loadedStatus==StatusFilter&&loadedReturnView==ReturnView)return;routeLoaded=true;loadedContract=ContractId;loadedCustomer=CustomerId;loadedCreate=Create;loadedStatus=StatusFilter;loadedReturnView=ReturnView;if(actor is not null&&(!RestoreList(actor,"loans"+(ContractId.HasValue?":contract:"+ContractId:"")+(CustomerId.HasValue?":customer:"+CustomerId:"")+DocumentNavigation.FilterScope(StatusFilter),ReturnView)||ReturnView is null&&StatusFilter is not null))query=new(){Status=StatusFilter??"all"};query.ContractId=ContractId;query.CustomerId=CustomerId;creating=Create&&canWrite;await Load();}
+ async Task Load(){selection.Clear();busy=true;error=null;try{result=await Service.PageAsync(query);query.Page=result.Page;}catch(RuleViolation ex){error=ex.Message;result=new([],0,1,query.PageSize);}finally{selection.SetPage(result.Items.Select(x=>new DeleteItem(x.Id,x.Version)));busy=false;}}
+ void RefreshSelection()=>StateHasChanged();
+ Task Search(){query.Page=1;success=null;return Load();}
+ Task Reset(){query=new(){ContractId=ContractId,CustomerId=CustomerId,Status=StatusFilter??"all"};success=null;return Load();}
+ Task Go(int page){query.Page=page;return Load();}
+ Task Resize(int size){query.PageSize=size;return Search();}
+ void Created(Guid id){creating=false;Navigation.NavigateTo($"loans/{id}");}
+}

@@ -1,0 +1,127 @@
+@inject LoanService Service
+@inject WorkspaceService Workspace
+@inject ContractService Contracts
+<EditDrawer Title="@(Id is null?"登记租借":"编辑租借")" Busy="busy" SaveLabel="@(Id is null?"确认登记租借":"保存修改")" HasUnsavedChanges="()=>Fingerprint()!=baseline" Closed="Closed" Submit="Save">
+<ChildContent><Feedback Error="@error"/>
+<fieldset disabled="@busy">
+@if(customerId==Guid.Empty){
+ <section class="panel"><div class="panel-head"><h2>@T["选择客户"]</h2></div><div class="panel-body"><BusinessPicker Products="false" Selected="CustomerSelected"/></div></section>
+}else{
+ <div class="form-grid"><label>@T["客户"]<span><strong>@customerName</strong>@if(Id is null){<button type="button" class="button" @onclick="ChangeCustomer">@T["更换"]</button>}</span></label>
+ <label>@T["经办人"]<span><strong>@handlerName</strong></span></label></div>
+}
+<section class="panel"><div class="panel-head"><h2>@T["租借经办人"]</h2><span class="fold-facts">@T["默认是登记人，可改派"]</span></div><div class="panel-body">
+<div class="actions"><input aria-label='@T["查找经办人"]' placeholder='@T["姓名或账号"]' @bind="peopleQuery.Search" maxlength="100"/><button type="button" class="button" disabled="@peopleBusy" @onclick="FindPeople">@T["查找人员"]</button></div>
+<div class="table-wrap"><table><thead><tr><th>@T["姓名"]</th><th>@T["账号"]</th><th class="right">@T["操作"]</th></tr></thead><tbody>
+@foreach(var person in people){<tr><td>@person.Name</td><td>@person.Login</td><td class="right"><button type="button" class="button" disabled="@peopleBusy" @onclick="()=>SelectPerson(person)">@T[handlerId==person.Id?"已选择":"选择"]</button></td></tr>}
+</tbody></table></div>
+@if(!peopleBusy&&people.Count==0){<p class="muted">@T["没有匹配的人员"]</p>}
+<ListPager Total="peopleTotal" Page="peoplePage" PageSize="peopleQuery.PageSize" Busy="@peopleBusy" PageChanged="PeoplePage" PageSizeChanged="PeopleResize"/>
+</div></section>
+<div class="form-grid"><label>@T["用途"]<select aria-label='@T["租借用途"]' @bind="purpose"><option value="borrow">@T["借用"]</option><option value="rental">@T["租用"]</option></select></label></div>
+@if(customerId!=Guid.Empty&&canReadContracts){<section class="panel"><div class="panel-head"><h2>@T["关联合同（选填）"]</h2>@if(contractId is not null){<span>@contractNumber</span><button type="button" class="button" @onclick="ClearContract">@T["解除关联"]</button>}</div><div class="panel-body"><BusinessPicker @key="(customerId,purpose)" SearchLabel="查找合同" SearchPlaceholder="合同编号或标题" Products="false" LoadItems="LoadContracts" Selected="ContractSelected"/></div></section>}
+<div class="form-grid">
+ <label>@T["借出日期"]<DateInput aria-label='@T["借出日期"]' @bind-Value="loanDate" disabled="@(Id is not null)"/></label>
+ <label>@T["应还日期"]<DateInput aria-label='@T["应还日期"]' @bind-Value="dueDate"/></label>
+ <label>@T["租借人"]<input aria-label='@T["租借人"]' @bind="borrower" @bind:event="oninput" maxlength="80"/></label>
+ <label>@T["联系电话"]<input aria-label='@T["联系电话"]' @bind="phone" @bind:event="oninput" maxlength="50"/></label>
+ <label class="wide">@T["租借事由"]<textarea aria-label='@T["租借事由"]' @bind="reason" @bind:event="oninput" maxlength="1000" rows="3"/></label>
+ <label class="wide">@T["备注（可选）"]<textarea aria-label='@T["备注"]' @bind="note" @bind:event="oninput" maxlength="1000" rows="2"/></label>
+</div>
+<section class="panel"><div class="panel-head"><h2>@T["租借明细"]</h2>@if(!linesLocked){<button type="button" class="button" @onclick="()=>pickingProduct=!pickingProduct">@T[pickingProduct?"收起产品选择":"＋ 添加产品"]</button>}</div>
+@if(pickingProduct&&!linesLocked){<div class="panel-body"><BusinessPicker Products="true" LoadItems="LoadProducts" Selected="ProductSelected"/></div>}
+@if(lines.Count==0){<div class="panel-body"><p class="muted">@T["请添加至少一行租借明细。"]</p></div>}else{
+<div class="table-wrap"><table><thead><tr><th>@T["产品"]</th><th>@T["单位"]</th><th>@T["租借数量"]</th><th>@T["序列号（可选）"]</th>@if(!linesLocked){<th></th>}</tr></thead><tbody>
+@foreach(var line in lines){<tr @key="line.Key"><td class="text-cell"><strong>@line.Name</strong><small>@line.Code</small></td><td class="nowrap">@line.Unit</td><td><input type="number" min="0" step="@Step(line.Unit)" aria-label='@T["租借数量"]' @bind="line.Quantity" disabled="@linesLocked"/></td><td><textarea rows="2" maxlength="2000" aria-label='@T["序列号"]' placeholder='@T["每行一个，可留空"]' @bind="line.SerialsText" disabled="@linesLocked"></textarea></td>@if(!linesLocked){<td class="right"><button type="button" class="button" @onclick="()=>Remove(line)">@T["移除"]</button></td>}</tr>}
+</tbody></table></div>
+}
+@if(linesLocked){<p class="muted">@T["已有归还或发货记录，租借明细不可修改。"]</p>}
+</section>
+<p class="muted">@T["租借台账不占用库存，也不影响订单发货进度；请按实际归还情况登记，结束租借不会自动补记未还数量。"]</p>
+</fieldset></ChildContent>
+</EditDrawer>
+@code{
+ [Parameter]public Guid? Id{get;set;}
+ [Parameter]public Guid? ContractId{get;set;}
+ Guid? contractId;string purpose="borrow",contractNumber="";bool canReadContracts;
+ [Parameter]public EventCallback<Guid> Saved{get;set;}
+ [Parameter]public EventCallback Closed{get;set;}
+ Guid customerId,handlerId;string customerName="",handlerName="",borrower="",phone="",reason="",note="";
+ DateOnly loanDate=BusinessDate.Today,dueDate=BusinessDate.Today.AddDays(7);
+ long version;bool busy,linesLocked,pickingProduct,peopleBusy;string? error;string baseline="";Guid key=Guid.NewGuid();
+ List<LineEdit> lines=[];List<PersonOption> people=[];long peopleTotal;int peoplePage=1;ListQuery peopleQuery=new(){PageSize=10};
+ sealed class LineEdit{public Guid Key{get;set;}=Guid.NewGuid();public Guid ProductId{get;set;}public string Code{get;set;}="";public string Name{get;set;}="";public string Unit{get;set;}="";public decimal Quantity{get;set;}=1;public string SerialsText{get;set;}="";}
+ protected override async Task OnInitializedAsync()
+ {
+  busy=true;
+  try
+  {
+   canReadContracts=(await Workspace.MeAsync()).Has("contract.view");
+   if(Id is Guid id)
+   {
+    var loan=await Service.GetAsync(id);contractId=loan.ContractId;contractNumber=loan.ContractNumber;purpose=loan.Purpose;
+    customerId=loan.CustomerId;customerName=loan.CustomerName;handlerId=loan.HandlerId;handlerName=loan.HandlerName;version=loan.Version;
+    loanDate=loan.LoanDate;dueDate=loan.DueDate;borrower=loan.Borrower;phone=loan.Phone;reason=loan.Reason;note=loan.Note;
+    lines=loan.Lines.OrderBy(x=>x.Position).Select(x=>new LineEdit{Key=x.Id,ProductId=x.ProductId,Code=x.ProductCode,Name=x.ProductName,Unit=x.Unit,Quantity=x.Quantity,SerialsText=string.Join("\n",x.Serials.OrderBy(s=>s.Position).Select(s=>s.Serial))}).ToList();
+    linesLocked=loan.Returns.Count>0||await Service.HasShipmentsAsync(loan.Id);
+   }
+   else
+   {
+    var me=await Workspace.MeAsync();handlerId=me.Id;handlerName=me.Name;if(ContractId is Guid target)await SetContract(target);
+   }
+   await FindPeople();
+  }
+  catch(RuleViolation ex){error=ex.Message;}
+  finally{busy=false;baseline=Fingerprint();}
+ }
+ string Fingerprint()=>System.Text.Json.JsonSerializer.Serialize(new{purpose,contractId,customerId,handlerId,loanDate,dueDate,borrower,phone,reason,note,Lines=lines.Select(x=>new{x.Key,x.ProductId,x.Quantity,x.SerialsText})});
+ static string Step(string unit)=>QuantityRules.Precision(unit)==0?"1":"0.01";
+ static List<string> Split(string text)=>text.Split(['\n','\r',',','，','、'],StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries).ToList();
+ void ChangeCustomer(){customerId=Guid.Empty;customerName="";ClearContract();}
+ void CustomerSelected(PickerItem item){customerId=item.Id;customerName=item.Name;}
+ void ClearContract(){contractId=null;contractNumber="";}
+ async Task SetContract(Guid id){var c=await Contracts.GetAsync(id);if(c.Status is "cancelled" or "terminated")throw new RuleViolation("已取消或已终止合同不能新增租借关联。");if(customerId!=Guid.Empty&&customerId!=c.CustomerId)throw new RuleViolation("请选择同一客户的合同。");contractId=c.Id;contractNumber=c.Number;customerId=c.CustomerId;customerName=c.CustomerName;if(c.BusinessKind=="rental")purpose="rental";if(Id is null&&c.EffectiveTo is DateOnly due&&due>=loanDate)dueDate=due;}
+ async Task ContractSelected(PickerItem item){try{await SetContract(item.Id);}catch(RuleViolation ex){error=ex.Message;}}
+ async Task<PageResult<PickerItem>> LoadContracts(ListQuery q){var page=await Contracts.PageAsync(new(){CustomerId=customerId,BusinessKind=purpose=="rental"?"rental":"all",Search=q.Search,Page=q.Page,PageSize=q.PageSize});return new(page.Items.Select(c=>new PickerItem(c.Id,c.Number,c.Title+" · "+T[SalesUi.State(c.Status)])).ToArray(),page.Total,page.Page,page.PageSize);}
+ void SelectPerson(PersonOption person){handlerId=person.Id;handlerName=person.Name;}
+ void Remove(LineEdit line)=>lines.Remove(line);
+ void ProductSelected(PickerItem item)
+ {
+  if(lines.Any(x=>x.ProductId==item.Id)){error="该产品已在租借明细中。";return;}
+  lines.Add(new LineEdit{ProductId=item.Id,Code=item.Code,Name=item.Name,Unit=item.Unit,Quantity=1});pickingProduct=false;error=null;
+ }
+ async Task<PageResult<PickerItem>> LoadProducts(ListQuery query)
+ {
+  var result=await Service.ProductOptionsAsync(query);
+  return new(result.Items.Select(x=>new PickerItem(x.Id,x.Code,x.Name){Unit=x.Unit}).ToList(),result.Total,result.Page,result.PageSize);
+ }
+ async Task FindPeople(){peopleQuery.Page=1;await LoadPeople();}
+ async Task PeoplePage(int page){peopleQuery.Page=page;await LoadPeople();}
+ async Task PeopleResize(int size){peopleQuery.PageSize=size;await FindPeople();}
+ async Task LoadPeople()
+ {
+  peopleBusy=true;error=null;
+  try{var result=await Service.HandlerOptionsAsync(peopleQuery);people=result.Items.ToList();peopleTotal=result.Total;peoplePage=result.Page;peopleQuery.Page=result.Page;}
+  catch(RuleViolation ex){error=ex.Message;people=[];peopleTotal=0;}
+  finally{peopleBusy=false;}
+ }
+ async Task Save()
+ {
+  if(busy)return;
+  if(customerId==Guid.Empty){error="请选择客户。";return;}
+  if(handlerId==Guid.Empty){error="请选择经办人。";return;}
+  if(string.IsNullOrWhiteSpace(reason)){error="请填写租借事由。";return;}
+  if(lines.Count==0){error="请添加至少一行租借明细。";return;}
+  if(lines.Any(x=>x.Quantity<=0)){error="租借数量须大于 0。";return;}
+  var draft=new LoanDraft{Purpose=purpose,ContractId=contractId,Id=Id??Guid.NewGuid(),Version=version,CustomerId=customerId,HandlerId=handlerId,LoanDate=loanDate,DueDate=dueDate,Borrower=borrower,Phone=phone,Reason=reason,Note=note,
+   Lines=lines.Select(x=>new LoanLineDraft{Id=x.Key,ProductId=x.ProductId,ProductCode=x.Code,ProductName=x.Name,Unit=x.Unit,Quantity=x.Quantity,Serials=Split(x.SerialsText)}).ToList()};
+  busy=true;error=null;
+  try
+  {
+   var id=Id is null?await Service.CreateAsync(draft,key):await Service.UpdateAsync(draft,key);
+   await Saved.InvokeAsync(id);
+  }
+  catch(RuleViolation ex){error=ex.Message;}
+  finally{busy=false;}
+ }
+}

@@ -1,0 +1,9 @@
+.product-sku-expansion>td{padding:0;background:var(--ui-surface-subtle,var(--bg))}
+.sku-expansion-content{padding:10px 16px 12px;border-left:2px solid var(--ui-accent,var(--teal))}
+.sku-expansion-heading{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:8px;font-size:12px}
+.sku-expansion-content th,.sku-expansion-content td{padding:7px 10px;vertical-align:top}
+.sku-expansion-content .tag{margin-left:5px}
+.sku-price{min-width:110px}
+.sku-price small{display:block}
+.sku-price>div+div{margin-top:5px}
+.sku-load-status{display:flex;align-items:center;gap:8px;padding:8px 0;font-size:12px}

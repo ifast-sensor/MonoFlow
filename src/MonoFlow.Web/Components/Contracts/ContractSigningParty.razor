@@ -1,0 +1,18 @@
+@inject SigningPartyService Service
+<section class="panel"><details class="panel-fold" open="@(!Collapsed)"><summary class="panel-head"><h2>@T["签约主体与账户"]</h2><span class="fold-facts">@Facts</span>@if(Editable&&Actor.Has("business.setting")){<a class="text-link" href="system/signing-parties">@T["管理签约主体 ↗"]</a>}</summary><div class="panel-body">
+<Feedback Error="@error" Busy="loading"/>
+@if(Editable&&loaded){<div class="form-row"><label>@T["我方签约主体"]<select aria-label='@T["我方签约主体"]' @bind="Draft.SigningPartyId" @bind:after="Selected"><option value="">@T["请选择签约主体"]</option>@foreach(var item in parties){<option value="@item.Id">@Option(item)</option>}@if(Draft.SigningPartyId is Guid id&&!parties.Any(p=>p.Id==id)){<option value="@id">@(Snapshot?.Name??T["原签约主体"]) · @T["已停用"]</option>}</select></label>@if(Draft.SigningPartyId.HasValue&&parties.Any(p=>p.Id==Draft.SigningPartyId)&&Snapshot is not null){<button type="button" class="button" @onclick="Refresh">@T["更新主体资料"]</button>}</div>}
+@if(Profile is SigningPartyProfile p){<div class="form-grid">@if(!Editable){<label>@T["公司全称"]<DocumentValue Value="@p.Name"/></label>}<label>@T["英文名称"]<DocumentValue Value="@p.EnglishName"/></label><label>@T["法定代表人"]<DocumentValue Value="@p.LegalRepresentative"/></label><label>@T["统一社会信用代码"]<DocumentValue Value="@p.TaxNumber"/></label><label class="wide">@T["公司地址"]<DocumentValue Value="@p.Address"/></label><label>@T["我方联系人"]<DocumentValue Value="@p.Contact"/></label><label>@T["联系电话"]<DocumentValue Value="@p.Phone"/></label><label>@T["联系邮箱"]<DocumentValue Value="@p.Email"/></label><label>@T["我方签署人"]<DocumentValue Value="@p.Signer"/></label><label>@T["签署人职务"]<DocumentValue Value="@p.SignerTitle"/></label><BankDetailsFields AccountName="@p.AccountName" BankName="@p.BankName" BankAccount="@p.BankAccount" BankCode="@p.BankCode"/></div><p class="muted">@T["主体资料随合同版本保存；更新资料后请保存并重新生成文件。"]</p>}
+else if(!loading){<EmptyState Title="尚未选择我方签约主体" Description="选择主体并保存后，即可生成合同文件。"/>}
+</div></details></section>
+@code{
+ [Parameter,EditorRequired]public ContractDraft Draft{get;set;}=null!;[Parameter]public SigningPartyProfile? Snapshot{get;set;}[Parameter]public Guid? SavedPartyId{get;set;}[Parameter]public bool Editable{get;set;}[Parameter]public bool Collapsed{get;set;}[Parameter,EditorRequired]public Actor Actor{get;set;}=null!;[Parameter]public EventCallback Changed{get;set;}
+ IReadOnlyList<SigningParty> parties=[];string? error;bool loaded,loading;
+ SigningPartyProfile? Profile=>Draft.RefreshSigningParty||Draft.SigningPartyId!=SavedPartyId?parties.SingleOrDefault(p=>p.Id==Draft.SigningPartyId)?.Profile:Snapshot;
+ string Facts=>Profile is { } p?string.Join(" · ",new[]{p.Name,p.TaxNumber,p.BankName,p.BankAccount.Length>4?"····"+p.BankAccount[^4..]:p.BankAccount}.Where(s=>!string.IsNullOrWhiteSpace(s))):T["尚未选择我方签约主体"];
+ // A party whose short label was never set apart from its legal name must not read the name twice.
+ static string Option(SigningParty item)=>string.Join(" · ",new[]{item.Label,item.Profile.Name}.Where(s=>!string.IsNullOrWhiteSpace(s)).Distinct());
+ protected override async Task OnParametersSetAsync(){if(!Editable||loaded||loading)return;loading=true;try{parties=await Service.ListAsync();}catch(RuleViolation ex){error=ex.Message;}finally{loading=false;loaded=true;}}
+ async Task Selected(){Draft.RefreshSigningParty=true;await Changed.InvokeAsync();}
+ async Task Refresh(){try{parties=await Service.ListAsync();Draft.RefreshSigningParty=true;await Changed.InvokeAsync();}catch(RuleViolation ex){error=ex.Message;}}
+}

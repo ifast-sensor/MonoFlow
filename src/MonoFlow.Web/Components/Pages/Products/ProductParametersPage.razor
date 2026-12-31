@@ -1,0 +1,45 @@
+@using ParameterValue = MonoFlow.Domain.ParameterValue
+@page "/products/{Id:guid}/parameters"
+@attribute [Authorize]
+@inject WorkspaceService Service
+<PageTitle>@T["技术参数 | 易单"]</PageTitle>
+<div class="heading"><div><h1>@product?.Name</h1><p class="muted">@T["产品编码"] · @product?.Code</p></div><a class="button" href="products">@T["返回产品"]</a></div><InternalTabs Busy="busy">
+<Feedback Error="@error" Success="@success" Busy="busy"/>
+@if(product is not null){<section class="panel"><div class="panel-head"><h2>@product.CategoryName</h2><div class="actions">@if(canWrite){<button type="button" class="button" @onclick="OpenDefinitions">@T["管理参数定义"]</button>}<button class="button" @onclick="Load" disabled="@busy">@T["重新加载"]</button></div></div><div class="panel-body">
+@if(definitions.All(d=>!d.Active)){<p class="muted">@T["该分类尚无启用的参数定义。"]</p>}
+else
+{
+    <div class="form-grid parameter-fields">
+        @foreach(var d in definitions.Where(d=>d.Active))
+        {
+            var value=values.Single(v=>v.DefinitionId==d.Id);
+            <label class="parameter-field" @key="d.Id">
+                <span class="parameter-label"><span>@d.Label @(d.Required?"*":"")</span>@if(d.Unit.Length>0){<small class="muted">@T["单位"]：@d.Unit</small>}</span>
+                @if(d.Kind=="Number")
+                {<input aria-label="@d.Label" type="number" step="any" @bind="value.NumberValue" disabled="@(!canWrite||busy)"/>}
+                else if(d.Kind=="Text")
+                {<input aria-label="@d.Label" maxlength="1000" @bind="value.TextValue" disabled="@(!canWrite||busy)"/>}
+                else
+                {<select aria-label="@d.Label" value="@BoolText(value.BoolValue)" @onchange="e => SetBool(value,e)" disabled="@(!canWrite||busy)"><option value="">@T["未填写"]</option><option value="true">@T["是"]</option><option value="false">@T["否"]</option></select>}
+            </label>
+        }
+    </div>
+    @if(canWrite)
+    {<div class="parameter-actions"><button class="button primary" @onclick="Save" disabled="@busy">@T["保存技术参数"]</button></div>}
+}
+</div></section>}
+@if(manageDefinitions&&product is not null){<EditDrawer Title="参数定义" IsBusy="()=>definitionManager?.Busy==true" HasUnsavedChanges="()=>definitionManager?.Dirty==true" Closed="()=>manageDefinitions=false"><ChildContent><ParameterDefinitions @ref="definitionManager" Embedded="true" StateChanged="StateHasChanged" InitialCategory="product.CategoryId" Changed="Load"/></ChildContent></EditDrawer>}
+</InternalTabs>
+@code {
+    bool manageDefinitions;ParameterDefinitions? definitionManager;string savedValues="";
+    string ValuesFingerprint()=>System.Text.Json.JsonSerializer.Serialize(values);
+    void OpenDefinitions(){if(ValuesFingerprint()!=savedValues){error="技术参数有未保存修改，请先保存后再管理定义。";return;}manageDefinitions=true;}
+
+    [Parameter] public Guid Id{get;set;} Product? product; bool canWrite,busy; string? error,success;
+    IReadOnlyList<ParameterDefinition> definitions=[];List<ParameterValue> values=[];
+    static string BoolText(bool? value) => value is null ? "" : value.Value ? "true" : "false";
+    static void SetBool(ParameterValue value, ChangeEventArgs e) => value.BoolValue = e.Value?.ToString() switch { "true" => true, "false" => false, _ => null };
+    protected override Task OnParametersSetAsync()=>Load();
+    async Task Load(){error=success=null;try{var a=await Service.MeAsync();canWrite=a.Has("product.write");product=await Service.ProductAsync(Id);definitions=await Service.ParameterDefinitionsAsync(product.CategoryId);var saved=await Service.ParameterValuesAsync(Id);values=definitions.Where(d=>d.Active).Select(d=>saved.FirstOrDefault(v=>v.DefinitionId==d.Id)??new(){DefinitionId=d.Id}).ToList();savedValues=ValuesFingerprint();}catch(RuleViolation ex){product=null;error=ex.Message;}}
+    async Task Save(){if(product is null||busy)return;busy=true;error=success=null;try{await Service.SaveParameterValuesAsync(Id,product.Version,values);await Load();success="技术参数已保存";}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}}
+}

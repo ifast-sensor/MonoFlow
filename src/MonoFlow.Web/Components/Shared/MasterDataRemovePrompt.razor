@@ -1,0 +1,10 @@
+<section class="catalog-remove" aria-label='@T["核对删除或停用"]'>
+ <h3>@Plan.Label</h3><p>@T[Plan.Explanation]</p>
+ <div class="actions"><button type="button" class="button danger" disabled="@Busy" @onclick="Confirmed">@T[Busy?"处理中…":Plan.Action=="deactivate"?"确认停用":"确认删除"]</button><button type="button" class="button" disabled="@Busy" @onclick="Cancelled">@T["取消"]</button></div>
+</section>
+@code{
+ [Parameter,EditorRequired]public MasterDataRemoval Plan{get;set;}=default!;
+ [Parameter]public bool Busy{get;set;}
+ [Parameter]public EventCallback Confirmed{get;set;}
+ [Parameter]public EventCallback Cancelled{get;set;}
+}

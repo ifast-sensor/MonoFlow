@@ -1,0 +1,75 @@
+@page "/system/flows"
+@attribute [Authorize]
+@inject DocumentFlowService Flows
+@inject IJSRuntime JS
+@inject WorkspaceDrafts Drafts
+<WorkspacePageTitle/>
+<div class="heading"><div><h1>@T["业务设置"]</h1><p>@T["配置单据阶段、办理角色和实际流转。"]</p></div></div>
+<InternalTabs Busy="busy">
+<Feedback Error="@error" Success="@success" Busy="busy"/>
+<WorkspaceDraftNotice Restored="restored" Stale="stale" Reload="Reload"/>
+@if(definition is not null){
+<section class="panel flow-editor"><div class="panel-head"><h2>@T["单据流程"]</h2><span class="tag @(IsDirty?"amber":"")">@T[IsDirty?"有修改尚未保存":definition.Id==Guid.Empty?"当前启用配置":"草稿已保存"]</span></div>
+<div class="panel-body"><div class="form-row"><label>@T["单据类型"]<select aria-label='@T["单据类型"]' value="@kind" @onchange="ChangeKind" disabled="@busy">@foreach(var item in kinds){<option value="@item.Key">@T[item.Label]</option>}</select></label><button class="button" disabled="@busy" @onclick="RestoreDefault">@T["恢复默认配置"]</button></div><p class="muted">@T["可增加审核阶段；发布、确认、签署和发货仍须单独办理，审核不直接改变业务状态。"]</p></div>
+<div class="panel-head"><h3>@T["阶段"]</h3><button type="button" class="button" disabled="@busy" @onclick="AddStage">@T["新增阶段"]</button></div>
+<div class="flow-stage-editor">
+<nav class="flow-stage-list" aria-label='@T["阶段列表"]'><ol>
+@for(var i=0;i<definition.Stages.Count;i++){var stage=definition.Stages[i];<li @key="stage.Key"><button type="button" aria-current='@(SelectedStage?.Key==stage.Key?"true":null)' disabled="@busy" @onclick="()=>selectedStageKey=stage.Key"><span class="flow-stage-number">@(i+1)</span><span><strong>@stage.Label</strong><small>@T[SalesUi.State(stage.Status)] @if(stage.Key==definition.Start){<span> · @T["起始"]</span>}@if(stage.Branch){<span> · @T["分支"]</span>}</small></span></button></li>}
+</ol></nav>
+@if(SelectedStage is {} selected){var stage=selected;var index=definition.Stages.IndexOf(stage);
+<fieldset class="flow-stage-form" disabled="@busy"><div class="form-grid">
+<label>@T["阶段名称"]<input aria-label='@T.Format("阶段名称 {0}",index+1)' @bind="stage.Label" @bind:event="oninput" maxlength="40"/></label>
+<label>@T["业务状态"]<select aria-label='@T.Format("业务状态 {0}",index+1)' @bind="stage.Status" @bind:after="()=>StageStatusChanged(stage)">@foreach(var state in DocumentActionCatalog.Statuses(kind)){<option value="@state">@T[SalesUi.State(state)]</option>}</select></label>
+<label class="wide">@T["下一步提示（选填）"]<input aria-label='@T["下一步提示（选填）"]' @bind="stage.NextHint" @bind:event="oninput" maxlength="160"/></label>
+</div><div class="stage-flags">
+<label class="check"><input type="radio" name="flow-start" checked="@(stage.Key==definition.Start)" @onchange="()=>definition.Start=stage.Key"/>@T["起始"]</label>
+<label class="check"><input type="checkbox" @bind="stage.Editable" disabled="@(busy||stage.Status!="draft")"/>@T["可编辑"]</label>
+<label class="check"><input type="checkbox" @bind="stage.Terminal"/>@T["结束"]</label>
+<label class="check"><input type="checkbox" @bind="stage.Branch"/>@T["分支"]</label>
+</div><div class="actions"><button type="button" class="button" disabled="@(busy||index==0)" @onclick="()=>MoveStage(index,-1)">@T["上移"]</button><button type="button" class="button" disabled="@(busy||index==definition.Stages.Count-1)" @onclick="()=>MoveStage(index,1)">@T["下移"]</button><button type="button" class="button danger" disabled="@(busy||definition.Start==stage.Key)" @onclick="()=>RemoveStage(stage.Key)">@T["删除"]</button></div></fieldset>}
+</div>
+<div class="panel-head"><h3>@T["流转"]</h3><button type="button" class="button" disabled="@busy" @onclick="AddTransition">@T["新增流转"]</button></div>
+<div class="flow-transition-list">
+@foreach(var source in definition.Stages){var transitions=definition.Transitions.Where(t=>t.From==source.Key).ToArray();
+@if(transitions.Length>0||source.Key==SelectedStage?.Key){<details class="flow-transition-group" open="@(source.Key==SelectedStage?.Key)"><summary><strong>@source.Label</strong><span class="muted">@T.Format("{0} 个流转",transitions.Length)</span><span aria-hidden="true">⌄</span></summary>
+@if(transitions.Length==0){<p class="muted">@T["此阶段尚未配置流转。选择阶段后可新增流转。"]</p>}
+@foreach(var item in transitions){var index=definition.Transitions.IndexOf(item);<fieldset class="flow-transition" disabled="@busy" @key="item.Key"><div class="form-grid">
+<label>@T["操作名称"]<input aria-label='@T.Format("操作名称 {0}",index+1)' @bind="item.Label" @bind:event="oninput" maxlength="40"/></label>
+<label>@T["办理动作"]<select aria-label='@T.Format("办理动作 {0}",index+1)' @bind="item.Action"><option value="advance">@T["审核／退回"]</option>@foreach(var action in DocumentActionCatalog.For(kind)){<option value="@action.Code">@T[action.Label]</option>}</select></label>
+<label>@T["从阶段"]<select aria-label='@T.Format("从阶段 {0}",index+1)' @bind="item.From">@foreach(var stage in definition.Stages){<option value="@stage.Key">@stage.Label</option>}</select></label>
+<label>@T["到阶段"]<select aria-label='@T.Format("到阶段 {0}",index+1)' @bind="item.To">@foreach(var stage in definition.Stages){<option value="@stage.Key">@stage.Label</option>}</select></label>
+<label>@T["办理角色"]<select aria-label='@T.Format("办理角色 {0}",index+1)' @bind="item.RoleId"><option value="">@T["按原业务权限"]</option>@foreach(var role in roles){<option value="@role.Id">@role.Name</option>}</select></label>
+<label>@T["条件"]<select aria-label='@T.Format("流转条件 {0}",index+1)' @bind="item.Condition"><option value="always">@T["始终"]</option>@if(kind!="shipment"){<option value="amount_at_least">@T["金额不低于"]</option><option value="amount_below">@T["金额低于"]</option>}@if(kind is "order" or "shipment"){<option value="signed_contract">@T["订单已有签署合同"]</option>}@if(kind=="order"){<option value="delivery_complete">@T["交付数量已完成"]</option><option value="received">@T["已签收"]</option><option value="delivery_started">@T["已有实际交付"]</option><option value="delivery_ended">@T["剩余交付已终止"]</option>}@if(kind=="shipment"){<option value="fully_corrected">@T["已全部冲正"]</option>}</select></label>
+@if(item.Condition.StartsWith("amount_")){<label>@T["条件金额"]<input type="number" min="0" step="0.01" aria-label='@T.Format("条件金额 {0}",index+1)' @bind="item.Amount"/></label>}
+</div><div class="actions"><button type="button" class="button danger" disabled="@busy" @onclick="()=>definition.Transitions.Remove(item)">@T["删除"]</button></div></fieldset>}
+</details>}}
+</div><div class="panel-body"><p class="muted">@T["审核和退回须指定角色并授予阶段流转权限，原有业务权限仍须满足。"]</p></div>
+<div class="panel-head"><h3>@T["流程预览"]</h3><label>@T["预览阶段"]<select aria-label='@T["预览阶段"]' @bind="previewStage" disabled="@busy">@foreach(var stage in definition.Stages){<option value="@stage.Key">@stage.Label</option>}</select></label></div><div class="panel-body"><DocumentProgress State="Preview()"/><p class="muted">@T["预览不保存或办理业务。新发布的流程用于新单据，已有单据继续使用原版本。"]</p></div>
+</section><FormSaveBar Dirty="IsDirty" Busy="busy"><button class="button" disabled="@(busy||!IsDirty)" @onclick="SaveDraft">@T["保存草稿"]</button><button class="button primary" disabled="@(busy||!IsDirty&&definition.Id==Guid.Empty)" @onclick="Publish">@T["保存并启用"]</button><button class="button" disabled="@busy" @onclick="Reload">@T["放弃修改"]</button></FormSaveBar>}
+</InternalTabs>
+@code {
+    string selectedStageKey="";
+    DocumentFlowStage? SelectedStage=>definition?.Stages.FirstOrDefault(s=>s.Key==selectedStageKey)??definition?.Stages.FirstOrDefault(s=>s.Key==definition.Start)??definition?.Stages.FirstOrDefault();
+    static readonly (string Key,string Label)[] kinds=[("quotation","报价单"),("order","销售订单"),("contract","合同"),("shipment","发货单")];
+    DocumentFlowDefinition? definition;IReadOnlyList<RoleInfo> roles=[];string kind="quotation",previewStage="draft",saved="";string? error,success;bool busy;
+    string Fingerprint()=>System.Text.Json.JsonSerializer.Serialize(definition);
+    bool IsDirty=>definition is not null&&saved!=Fingerprint();
+    const string DraftKey="business:flows";bool restored,stale;
+    sealed record FlowEditState(string Kind,DocumentFlowDefinition Definition,string Saved);
+    protected override async Task OnInitializedAsync(){try{roles=await Flows.RolesAsync();Drafts.Open("business");Drafts.Open(DraftKey);var cached=Drafts.Read<FlowEditState>(DraftKey);if(cached is not null)kind=cached.Kind;await LoadDraftAsync();if(cached is not null){stale=definition!.Id!=cached.Definition.Id||definition.Version!=cached.Definition.Version||definition.Revision!=cached.Definition.Revision;definition=cached.Definition;saved=cached.Saved;previewStage=definition.Start;restored=true;}}catch(RuleViolation ex){error=ex.Message;}}
+    void KeepDraft(){if(definition is not null)Drafts.Track(DraftKey,new FlowEditState(kind,definition,saved),IsDirty);}
+    protected override Task OnAfterRenderAsync(bool firstRender){KeepDraft();return base.OnAfterRenderAsync(firstRender);}
+    public override void Dispose(){KeepDraft();base.Dispose();}
+    async Task LoadDraftAsync(){definition=await Flows.GetDraftAsync(kind);saved=Fingerprint();previewStage=definition.Start;selectedStageKey=definition.Start;restored=stale=false;}
+    async Task ChangeKind(ChangeEventArgs e){if(busy)return;if(IsDirty&&!await JS.InvokeAsync<bool>("confirm",T["切换单据类型会放弃尚未保存的修改，确定继续？"]))return;busy=true;error=success=null;try{kind=e.Value?.ToString()??"quotation";await LoadDraftAsync();}catch(RuleViolation ex){error=ex.Message;definition=null;}finally{busy=false;}}
+    static void StageStatusChanged(DocumentFlowStage stage){if(stage.Status!="draft")stage.Editable=false;}
+    void AddStage(){if(definition is null)return;var stage=new DocumentFlowStage{Key="stage_"+Guid.NewGuid().ToString("N")[..8],Label="新阶段",Status="draft"};definition.Stages.Add(stage);selectedStageKey=stage.Key;}
+    void RemoveStage(string key){if(definition is null)return;definition.Stages.RemoveAll(s=>s.Key==key);definition.Transitions.RemoveAll(t=>t.From==key||t.To==key);if(previewStage==key)previewStage=definition.Start;}
+    void MoveStage(int index,int offset){var item=definition!.Stages[index];definition.Stages.RemoveAt(index);definition.Stages.Insert(index+offset,item);}
+    void AddTransition(){definition!.Transitions.Add(new(){Key="transition_"+Guid.NewGuid().ToString("N")[..8],From=SelectedStage?.Key??definition.Start,To=definition.Stages.Last().Key,Label="审核通过"});}
+    void RestoreDefault(){var replacement=DocumentFlowDefinition.Default(kind);replacement.Id=definition!.Id;replacement.Version=definition.Version;replacement.Revision=definition.Revision;replacement.State="draft";replacement.Active=false;definition=replacement;previewStage=definition.Start;error=success=null;}
+    async Task Reload(){if(busy)return;if(IsDirty&&!await JS.InvokeAsync<bool>("confirm",T["确定放弃尚未保存的流程修改？"]))return;busy=true;error=success=null;try{await LoadDraftAsync();}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}}
+    DocumentProgressState Preview(){try{definition!.Validate();return DocumentProgressState.PreviewFlow(definition,previewStage);}catch(RuleViolation ex){return new(kind,"配置待完善",[],ex.Message);}}
+    async Task SaveDraft(){if(busy||definition is null)return;busy=true;error=success=null;try{await Flows.SaveDraftAsync(definition,Guid.NewGuid());await LoadDraftAsync();success="流程草稿已保存，尚未启用。";}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}}
+    async Task Publish(){if(busy||definition is null)return;busy=true;error=success=null;try{await Flows.PublishAsync(definition,Guid.NewGuid());await LoadDraftAsync();success="流程已启用，新单据使用新版本，已有单据保留原版本。";}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}}
+}

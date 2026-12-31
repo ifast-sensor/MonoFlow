@@ -1,0 +1,36 @@
+@ChildContent(this)
+@code {
+ [Parameter,EditorRequired] public RenderFragment<AgentEventPanel> ChildContent { get; set; } = default!;
+ [Parameter] public Func<AgentEventPart,Task<AgentEventDetails>>? Load { get; set; }
+ [Parameter] public AgentEventPart Part { get; set; }
+ [Parameter] public string Revision { get; set; } = "";
+ public AgentEventDetails? Details { get; private set; }
+ public bool Deferred => Load is not null;
+ public bool Expanded { get; private set; }
+ public bool ShowBody => !Deferred || Expanded && Details is not null;
+ public string? Error { get; private set; }
+ string revision="";
+ int generation;
+ bool loading;
+
+ protected override async Task OnParametersSetAsync(){
+  if(revision==Revision)return;
+  revision=Revision;generation++;Details=null;Error=null;loading=false;
+  if(Expanded)await Fetch();
+ }
+ public async Task Toggle(){
+  if(!Deferred)return;
+  Expanded=!Expanded;
+  if(Expanded)await Fetch();
+ }
+ async Task Fetch(){
+  if(Load is null||Details is not null||loading)return;
+  var request=generation;loading=true;Error=null;
+  try{var result=await Load(Part);if(request==generation)Details=result;}
+  catch(Exception ex)when(ex is not OutOfMemoryException){
+   if(request==generation)Error=ex is RuleViolation?ex.Message:"会话暂时无法加载，请重试。";
+  }finally{if(request==generation)loading=false;}
+ }
+ public RenderFragment Feedback => @<div role="status">@if(Error is not null){@T[Error]}else{<BusySpinner/>}</div>;
+ public override void Dispose(){generation++;base.Dispose();}
+}

@@ -1,0 +1,83 @@
+@inject IImageOptimizer Images
+@inject ConversationAttachmentService Files
+<div class="conversation-upload @(Compact?"compact":"")">
+ <FileSourcePicker @ref="picker" Compact="@Compact" Disabled="@(Disabled||saving)" Multiple="true" Accept=".pdf,.png,.jpg,.jpeg,.txt,.md,.docx,.xlsx" DropTargetId="@DropTargetId" Hint="@LimitHint" Selected="AddFilesAsync"/>
+ @if(!Compact){<small>@T["图片自动优化，仅保存处理后的清晰版本。"]</small>}
+ <Feedback Error="@error"/>
+ @if(items.Count>0){<div class="conversation-upload-items" aria-label='@T["待发送附件"]'>
+ @foreach(var item in items){<div class="conversation-upload-item @(item.PreviewUrl.Length>0||IsImage(item)?"has-thumb":"")" @key="item.Id">@if(item.PreviewUrl.Length>0){<ImagePreview Source="@item.PreviewUrl" Alt="@item.Name" ImageClass="upload-thumb"/>}else if(IsImage(item)){<span class="upload-thumb upload-thumb-placeholder" aria-hidden="true">@T["图"]</span>}<div class="file-title"><strong title="@item.Name">@item.Name</strong><small>@Bytes(item.Size)</small></div><div class="file-state" role="status">@T[item.State switch{UploadState.Waiting=>"等待上传",UploadState.Receiving=>"正在上传",UploadState.Ready=>Compact?"待发送":"待保存",UploadState.Saving=>"正在保存",UploadState.Saved=>"已保存",_=>"上传失败"}]</div>
+ @if(item.State==UploadState.Receiving){<progress max="100" value="@item.Percent" aria-label='@T.Format("文件 {0} 的上传进度",item.Name)'></progress><small>@item.Percent%</small>}
+ @if(item.State==UploadState.Saving){<progress aria-label='@T["正在保存附件"]'></progress>}
+ @if(item.Error.Length>0){<small class="error-text">@item.Error</small>}
+ <div class="file-actions">@if(item.State==UploadState.Failed&&(item.Staged is not null||item.Source is not null)){<button type="button" disabled="@Disabled" @onclick="()=>Retry(item)">@T["重试"]</button>}<button type="button" disabled="@(Disabled||item.State==UploadState.Saving)" aria-label='@T.Format("移除文件 {0}",item.Name)' @onclick="()=>Remove(item)">×</button></div></div>}
+ </div>}
+ @if(!Compact&&items.Any(i=>i.State!=UploadState.Saved)){<button type="button" class="button primary" disabled="@(Disabled||Uploading||saving||!Ready)" @onclick="SaveAllAsync">@T["上传附件"]</button>}
+</div>
+@code{
+ [Parameter]public Guid ConversationId{get;set;}
+ [Parameter]public bool Compact{get;set;}
+ [Parameter]public bool Disabled{get;set;}
+ [Parameter]public string DropTargetId{get;set;}="";
+ [Parameter]public EventCallback Changed{get;set;}
+ [Parameter]public EventCallback Uploaded{get;set;}
+ enum UploadState{Waiting,Receiving,Ready,Saving,Saved,Failed}
+ sealed class UploadItem(string name,long size,string contentType){public Guid Id{get;}=Guid.NewGuid();public Guid Key{get;}=Guid.NewGuid();public string Name{get;}=Path.GetFileName(name.Replace('\\','/'));public long Size{get;set;}=size;public string ContentType{get;}=contentType;public string PreviewUrl{get;set;}="";public Guid? SavedId{get;set;}public int Percent{get;set;}public UploadState State{get;set;}=UploadState.Waiting;public IBrowserFile? Source{get;set;}public string InputId{get;set;}="";public StagedUploadFile? Staged{get;set;}public string Error{get;set;}="";public CancellationTokenSource Cancellation{get;}=new();}
+ readonly List<UploadItem> items=[];readonly HashSet<string> batches=[];FileSourcePicker? picker;bool disposed,saving,pumping;string? error;
+ public bool Uploading=>items.Any(i=>i.State is UploadState.Waiting or UploadState.Receiving);
+ public bool HasFiles=>items.Any(i=>i.State!=UploadState.Saved);
+ public bool Ready=>HasFiles&&!Uploading&&!saving&&items.Where(i=>i.State!=UploadState.Saved).All(i=>i.State==UploadState.Ready);
+ // Saved items stay listed on the attachments page, so they must not consume the next batch's quota.
+ int Pending=>items.Count(i=>i.State!=UploadState.Saved);
+ string LimitHint=>T.Format(Compact?"每条消息最多 {0} 个附件，每个最大 {1} MB。":"每批最多 {0} 个附件，每个最大 {1} MB。",FileUploadLimits.MessageFiles,FileUploadLimits.MaximumBytes/1024/1024);
+ string QuotaError(int selected)=>T.Format(Compact?"每条消息最多 {0} 个附件，已选 {1} 个，还可添加 {2} 个。":"每批最多 {0} 个附件，已选 {1} 个，还可添加 {2} 个。",FileUploadLimits.MessageFiles,selected,FileUploadLimits.MessageFiles-selected);
+ public IReadOnlyList<ConversationUpload> Uploads=>items.Where(i=>i.State==UploadState.Ready&&i.Staged is not null).Select(i=>new ConversationUpload(i.Id,i.Name,i.Size,i.Staged!.Sha256,()=>new FileStream(i.Staged!.Path,FileMode.Open,FileAccess.Read,FileShare.Read,65536,FileOptions.Asynchronous))).ToArray();
+ static string Bytes(long size)=>FileSizeLabel.Format(size);
+ async Task AddFilesAsync(FileSelectionBatch batch)
+ {
+  if(Disabled||saving||disposed){picker?.Release(batch.InputId);return;}error=null;
+  if(Pending+batch.Files.Count>FileUploadLimits.MessageFiles){error=QuotaError(Pending);picker?.Release(batch.InputId);return;}
+  batches.Add(batch.InputId);
+  foreach(var file in batch.Files)items.Add(new(file.Name,file.Size,file.ContentType){Source=file,InputId=batch.InputId});
+  await Notify();StartQueue();
+ }
+ void StartQueue(){if(disposed||pumping)return;pumping=true;_ = ProcessQueueAsync();}
+ async Task ProcessQueueAsync()
+ {
+  try{while(!disposed){var item=items.FirstOrDefault(i=>i.State==UploadState.Waiting);if(item is null)break;
+   item.State=UploadState.Receiving;await Notify();
+   try{
+    if(item.Size<=0||item.Size>FileUploadLimits.MaximumBytes)throw new RuleViolation("请选择非空且不超过 50 MB 的文件。");
+    await using var stream=item.Source!.OpenReadStream(FileUploadLimits.MaximumBytes,item.Cancellation.Token);var last=DateTime.UtcNow;
+    var staged=await FileUploadStaging.StageAsync(item.Name,item.Size,stream,async received=>{item.Percent=(int)(received*100/item.Size);if(DateTime.UtcNow-last>TimeSpan.FromMilliseconds(120)||received==item.Size){last=DateTime.UtcNow;if(!disposed)await InvokeAsync(StateHasChanged);}},item.Cancellation.Token,Compact?Images:null);
+    if(disposed||!items.Contains(item)){FileUploadStaging.Delete(staged);continue;}
+    item.Staged=staged;item.Size=staged.Size;item.Source=null;
+    if(items.Any(i=>i!=item&&i.Staged?.Sha256==staged.Sha256))Remove(item);else{item.Percent=100;item.State=UploadState.Ready;await LoadPreviewAsync(item);}
+   }catch(OperationCanceledException){items.Remove(item);FileUploadStaging.Delete(item.Staged);}
+    catch(Exception ex)when(ex is not OutOfMemoryException){if(items.Contains(item)){item.State=UploadState.Failed;item.Error=ex is RuleViolation?T[ex.Message]:T["文件上传失败，请重试。"];}}
+   CleanupInputs();await Notify();
+  }}finally{pumping=false;CleanupInputs();await Notify();}
+ }
+ void CleanupInputs(){foreach(var id in batches.Where(id=>!items.Any(i=>i.InputId==id&&i.Source is not null)).ToArray()){picker?.Release(id);batches.Remove(id);}}
+ async Task Notify(){if(disposed)return;await Changed.InvokeAsync();await InvokeAsync(StateHasChanged);}
+ void Retry(UploadItem item){if(Disabled||item.State!=UploadState.Failed)return;item.Error="";item.Percent=0;if(item.Staged is not null)item.State=UploadState.Ready;else if(item.Source is not null){item.State=UploadState.Waiting;StartQueue();}CleanupInputs();_ = Notify();}
+ void Remove(UploadItem item){if(Disabled||item.State==UploadState.Saving)return;item.Cancellation.Cancel();FileUploadStaging.Delete(item.Staged);items.Remove(item);CleanupInputs();_ = Notify();}
+ // Detach the batch before cancellation resumes the queue and changes its items.
+ void ClearFiles(){var removed=items.ToArray();items.Clear();foreach(var item in removed){item.Cancellation.Cancel();FileUploadStaging.Delete(item.Staged);}}
+ public void Clear(){ClearFiles();CleanupInputs();error=null;_ = Notify();}
+ // Ownership moves to the pending message. Clearing the next draft must not delete these files.
+ public IReadOnlyList<StagedUploadFile> DetachReady()
+ {
+  var ready=items.Where(i=>i.State==UploadState.Ready&&i.Staged is not null).ToArray();
+  foreach(var item in ready)items.Remove(item);CleanupInputs();return ready.Select(i=>i.Staged!).ToArray();
+ }
+ async Task SaveAllAsync(){if(!Ready||Disabled)return;saving=true;try{foreach(var item in items.Where(i=>i.State==UploadState.Ready).ToArray()){item.State=UploadState.Saving;await Notify();try{await using var stream=new FileStream(item.Staged!.Path,FileMode.Open,FileAccess.Read,FileShare.Read,65536,FileOptions.Asynchronous);var saved=await Files.UploadAsync(ConversationId,item.Key,item.Name,stream,item.Cancellation.Token);item.SavedId=saved;item.PreviewUrl=ImageContent.IsInline(item.ContentType)?$"/files/conversation/{saved}/inline":"";item.State=UploadState.Saved;FileUploadStaging.Delete(item.Staged);item.Staged=null;}catch(Exception ex)when(ex is RuleViolation or IOException){item.State=UploadState.Failed;item.Error=ex is RuleViolation?T[ex.Message]:T["附件保存失败，请重试。"];}}await Uploaded.InvokeAsync();}finally{saving=false;await Notify();}}
+ static bool IsImage(UploadItem item)=>ImageContent.IsInline(item.ContentType);
+ async Task LoadPreviewAsync(UploadItem item)
+ {
+  if(!IsImage(item)||item.Size>4*1024*1024||item.Staged is null)return;
+  try{var bytes=await File.ReadAllBytesAsync(item.Staged.Path,item.Cancellation.Token);if(disposed||!items.Contains(item)||item.Staged is null)return;item.PreviewUrl="data:"+item.ContentType+";base64,"+Convert.ToBase64String(bytes);}
+  catch(OperationCanceledException){}
+  catch(IOException){}
+ }
+ public override void Dispose(){disposed=true;ClearFiles();batches.Clear();base.Dispose();}
+}

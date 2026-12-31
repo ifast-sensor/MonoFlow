@@ -1,0 +1,16 @@
+<div class="document-actions" @onkeydown="KeyDown">
+    @if(HasSecondary){<div class="secondary-actions">
+        <button class="button" type="button" disabled="@Disabled" aria-expanded="@open" @onclick="()=>open=!open">@T["其他处理"] <span aria-hidden="true">⌄</span></button>
+        @if(open){<div class="action-menu" aria-label='@T["其他单据操作"]' @onclick="()=>open=false" @onkeydown="KeyDown">@Secondary</div>}
+    </div>}
+    <div class="main-actions">@Primary</div>
+</div>
+@code {
+    [Parameter]public RenderFragment? Primary{get;set;}
+    [Parameter]public RenderFragment? Secondary{get;set;}
+    [Parameter]public bool HasSecondary{get;set;}
+    [Parameter]public bool Disabled{get;set;}
+    bool open;
+    protected override void OnParametersSet(){if(Disabled||!HasSecondary)open=false;}
+    void KeyDown(KeyboardEventArgs e){if(e.Key=="Escape")open=false;}
+}

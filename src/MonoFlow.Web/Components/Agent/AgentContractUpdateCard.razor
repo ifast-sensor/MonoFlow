@@ -1,0 +1,30 @@
+@using System.Text.Json
+@if(Data is AgentContractUpdatePreview d){
+<section class="panel proposal-card agent-proposal-card contract-update doc-card @DocumentTypeUi.Css("contract")"><div class="panel-head"><h2><DocumentTypeBadge Kind="contract"/> @T["修改合同"]</h2><span class="tag">@T[State]</span></div>
+<div class="panel-body"><p><strong>@d.Number · @($"R{d.Revision}")</strong></p>@if(d.OrderReview is {} review){
+<h3>@T["更新前的合同明细"] · @SalesUi.Money(review.PreviousAmount)</h3><SalesLines Document="@(SalesUi.SnapshotLines(review.PreviousLines))" Amounts="true"/>
+<h3>@T["核对后的订单明细"] · @SalesUi.Money(d.Amount)</h3><SalesLines Document="@(SalesUi.SnapshotLines(review.ReviewedLines))" Amounts="true"/>
+}else{<p class="muted">@T["仅更新下面列出的字段；保留合同编号、负责人、金额、产品明细、单据日期和附件。"]</p>}
+<ContactChange Before="d.Before.Contact" After="d.After.Contact"/><ContactSnapshotView Value="d.After.Contact"/><div class="proposal-facts"><div><small>@T["客户"]</small><strong>@d.CustomerName</strong></div><div><small>@T["合同来源"]</small><span>@(d.OrderId==Guid.Empty?T["独立租赁拟稿"]:d.OrderNumber)</span></div><div><small>@T["负责人"]</small><span>@d.OwnerName</span></div><AgentProposalExecutor Proposal="Proposal" Name="@d.ExecutorName" Label="本次确认人"/><div><small>@T["合同金额"]</small><strong>CNY @SalesUi.Money(d.Amount)</strong></div><div><small>@T["单据日期"]</small><span><DocumentValue Value='@(d.Date.ToString("yyyy-MM-dd"))'/></span></div></div>
+<h3>@T["本次修改"]</h3>
+@foreach(var row in Changes(d)){<section class="proposal-change-field"><h4>@T[row.Label]</h4><div class="proposal-comparison"><div><small>@T["修改前"]</small><p class="preserve-lines"><DocumentValue Value="@row.Before"/></p></div><div><small>@T["修改后"]</small><p class="preserve-lines"><DocumentValue Value="@row.After"/></p></div></div></section>}
+@if(PaymentsChanged(d)){<section class="proposal-change-field payment-changes"><h4>@T["付款约定"]</h4><div class="proposal-comparison">@foreach(var side in new[]{(Label:"修改前",Value:d.Before),(Label:"修改后",Value:d.After)}){<div><small>@T[side.Label]</small>@foreach(var payment in side.Value.Payments){<p class="proposal-payment-entry"><strong>@payment.Position · @payment.Label</strong><span>@T[payment.Trigger] · <DocumentValue Value='@(payment.DueDate?.ToString("yyyy-MM-dd"))'/></span><span>CNY @SalesUi.Money(payment.Amount)</span></p>}<strong>@T["付款约定合计"] · CNY @SalesUi.Money(side.Value.Payments.Sum(p=>p.Amount))</strong></div>}</div><p class="muted">@T["以下为合同约定，不代表已经收款；合计必须等于合同金额。"]</p></section>}
+<details class="proposal-complete-values"><summary>@T["查看保存后的完整合同内容"]</summary><div class="proposal-facts"><div><small>@T["对方签署人"]</small><span><DocumentValue Value="@d.After.CounterpartySigner"/></span></div><div><small>@T["签署人职务"]</small><span><DocumentValue Value="@d.After.CounterpartySignerTitle"/></span></div></div><ContactSnapshotView Value="d.After.Contact"/><div class="proposal-facts"><div><small>@T["合同标题"]</small><span>@d.After.Title</span></div><div><small>@T["外部合同编号"]</small><span><DocumentValue Value="@d.After.ExternalNumber"/></span></div><div><small>@T["生效日期 / 结束日期"]</small><span><DocumentValue Value='@(d.After.EffectiveFrom?.ToString("yyyy-MM-dd"))'/> / <DocumentValue Value='@(d.After.EffectiveTo?.ToString("yyyy-MM-dd"))'/></span></div></div><h4>@T["合同正文"]</h4><p class="preserve-lines"><DocumentValue Value="@d.After.Terms"/></p><h4>@T["付款约定"]</h4>@foreach(var p in d.After.Payments){<p>@p.Position · @p.Label · @T[p.Trigger] · <DocumentValue Value='@(p.DueDate?.ToString("yyyy-MM-dd"))'/> · CNY @SalesUi.Money(p.Amount)</p>}<h4>@T["保留的产品明细"]</h4><div class="table-wrap"><table><thead><tr><th>@T["订单行 / SKU"]</th><th>@T["数量"]</th><th>@T["未税单价"]</th><th>@T["最终含税行金额"]</th></tr></thead><tbody>@foreach(var l in (d.Lines??[])){<tr><td class="text-cell">@l.Position · <SpecificationSummary ProductName="@l.ProductName" GroupName="@l.GroupName" Json="@l.SpecificationJson"/></td><td class="nowrap">@l.Quantity.ToString("0.##") @l.Unit</td><td>@l.UnitPrice?.ToString("0.00####")</td><td class="nowrap">@SalesUi.Money(l.Gross)</td></tr>}</tbody></table></div></details>
+<p class="muted">@T["保存后保留当前修订与状态，不覆盖批准正文或历史文件。"]</p>
+@if(ShowControls&&AgentProposalPresentation.CanReview(Proposal)){
+<p class="muted">@T.Format("有效期至 {0}；合同版本或状态变化后须重新读取并核对。",Proposal.ExpiresAt.ToLocalTime().ToString("HH:mm"))</p><AgentReviewControls ApprovalReady="Proposal.ApprovalReady" ReviewKey="@(Proposal.Id+"/"+Proposal.Hash)" Busy="Busy" ReviewText='@T["我已核对修改前后内容，并确认更新这张合同草稿"]' ConfirmText='@T["确认保存合同修改"]' Confirmed="Confirmed" Cancelled="Cancelled"/>
+}else if(ShowControls&&Proposal.State=="confirmed"){<p role="status">@T.Format("已更新：{0} · 草稿",Proposal.ResultNumber)</p><a class="button" href="@($"contracts/{Proposal.ResultId}")">@T["查看合同 →"]</a>}
+else if(ShowControls){<p class="muted">@T["本提案未修改合同；如需继续，请重新读取合同并描述需求。"]</p>}
+</div></section>}
+@code{
+ [Parameter,EditorRequired]public AgentProposal Proposal{get;set;}=null!;[Parameter]public bool Busy{get;set;}[Parameter]public bool ShowControls{get;set;}=true;[Parameter]public EventCallback Confirmed{get;set;}[Parameter]public EventCallback Cancelled{get;set;}
+
+ AgentContractUpdatePreview? Data=>JsonSerializer.Deserialize<AgentContractUpdatePreview>(Proposal.PreviewJson);
+ string State=>AgentProposalPresentation.State(Proposal,"已保存");string Date(DateOnly? value)=>value?.ToString("yyyy-MM-dd")??"";
+ IEnumerable<(string Label,string Before,string After)> Changes(AgentContractUpdatePreview d){
+  var b=d.Before;var a=d.After;var rows=new[]{("我方签约主体",b.SigningParty?.Name??"",a.SigningParty?.Name??""),("对方签署人",b.CounterpartySigner,a.CounterpartySigner),("签署人职务",b.CounterpartySignerTitle,a.CounterpartySignerTitle),("合同标题",b.Title,a.Title),("外部合同编号",b.ExternalNumber,a.ExternalNumber),("生效日期",Date(b.EffectiveFrom),Date(a.EffectiveFrom)),("结束日期",Date(b.EffectiveTo),Date(a.EffectiveTo)),("合同正文",b.Terms,a.Terms)};
+  return rows.Where(v=>v.Item2!=v.Item3);
+ }
+ static bool PaymentsChanged(AgentContractUpdatePreview d)=>JsonSerializer.Serialize(d.Before.Payments)!=JsonSerializer.Serialize(d.After.Payments);
+ protected override void OnParametersSet(){}
+}

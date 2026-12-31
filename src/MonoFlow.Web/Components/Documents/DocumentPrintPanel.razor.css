@@ -1,0 +1,13 @@
+.print-panel { margin-top: 22px; }
+.print-panel select { max-width: 100%; min-width: 230px; }
+.output { border-top: 1px solid var(--line, #dde5e7); padding-top: 16px; margin-top: 20px; }
+.output-title { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; }
+.output .actions { flex-wrap: wrap; }
+@media (max-width: 600px) { .print-panel select { min-width: 0; width: 100%; } }
+
+.output-section { margin-top: 20px; border-top: 1px solid var(--line, #dde5e7); padding-top: 14px; }
+.output-section h3 { font-size: 13px; margin: 0 0 10px; }
+.output-section .output { border-top: 0; margin-top: 0; padding-top: 0; }
+.output-history { margin-top: 16px; border-top: 1px solid var(--line, #dde5e7); padding-top: 12px; }
+.output-history summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+.output-history .output { margin-top: 12px; padding-top: 12px; }

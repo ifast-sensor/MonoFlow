@@ -1,0 +1,25 @@
+@inject WorkspaceService Workspace
+@inject SalesService Sales
+<div class="sales-line-specification">
+<label>@T["销售 SKU"]<select @key="(Line.ProductId,specifications.Count)" aria-label='@T["销售 SKU"]' @bind:get="Selection" @bind:set="Select">
+@if(Selection.Length==0){<option value="" selected disabled>@T["未指定规格"]</option>}
+@if(Line.SpecificationId is Guid selected&&!specifications.Any(s=>s.Id==selected)){var snapshot=LineSpecification.Read(SavedJson);<option value="@selected" selected disabled>@snapshot.Code · @T[snapshot.Name] @T["（已删除，保留原规格）"]</option>}
+@foreach(var s in specifications.Where(s=>s.Active||s.Id==Line.SpecificationId)){<option value="@s.Id" selected="@(s.Id==Line.SpecificationId)" disabled="@(!s.Active)">@s.Code · @T[s.Name] @(s.IsDefault?T["（默认）"]:"") @(s.Active?"":T["（已停用）"])</option>}
+<option value="custom" selected="@(Line.SpecificationId is null&&Line.CustomSpecifications is not null)">@T["定制规格"]</option></select></label>
+@if(Line.SpecificationId is not null){@if(Description.Length>0){<small>@T["基础规格"]：@Description</small>}<LineCustomizationEditor Values="Line.CustomSpecifications" ValuesChanged="Customize"/>}
+else if(Line.CustomSpecifications is not null){<SpecificationEditor Values="Line.CustomSpecifications" Compact="true"/>}
+@if(error is not null){<small class="error">@T[error]</small>}
+</div>
+@code{
+[Parameter,EditorRequired]public QuoteLineInput Line{get;set;}=new();[Parameter]public string? SavedJson{get;set;}[Parameter]public EventCallback Changed{get;set;}
+IReadOnlyList<ProductSpecification> specifications=[];Guid loaded;string? error;
+string Selection=>Line.SpecificationId?.ToString()??(Line.CustomSpecifications is not null?"custom":"");
+string Description{get{var saved=LineSpecification.Read(SavedJson);return saved.SpecificationId==Line.SpecificationId&&saved.Version==Line.SpecificationVersion?string.Join(" · ",(saved.BaseValues??saved.Values).Select(v=>v.Display)):string.Join(" · ",specifications.SingleOrDefault(s=>s.Id==Line.SpecificationId)?.Values.Select(v=>v.Display)??[]);}}
+protected override async Task OnParametersSetAsync(){if(loaded==Line.ProductId)return;loaded=Line.ProductId;try{specifications=await Workspace.SpecificationsAsync(loaded);if(SavedJson is null&&Line.SpecificationId is null&&Line.CustomSpecifications is null&&specifications.SingleOrDefault(s=>s.IsDefault&&s.Active) is {} standard){await Choose(standard);}}catch(RuleViolation ex){error=ex.Message;}}
+async Task Customize(List<SpecificationValue>? values){Line.CustomSpecifications=values;await Changed.InvokeAsync();}
+async Task Choose(ProductSpecification s){Line.SpecificationId=s.Id;Line.SpecificationVersion=s.Version;Line.UnitPrice=0;Line.GrossUnitPrice=null;try{(await Sales.SuggestSpecificationAsync(Line.ProductId,s.Id,Line.Quantity)).ApplyTo(Line);}catch(RuleViolation ex){error=ex.Message;}await Changed.InvokeAsync();}
+async Task Select(string? selected){error=null;Line.SpecificationId=null;Line.SpecificationVersion=null;Line.CustomSpecifications=null;Line.DiscountPercent=0;Line.UnitPrice=0;Line.GrossUnitPrice=null;
+if(string.IsNullOrEmpty(selected)&&specifications.SingleOrDefault(s=>s.IsDefault&&s.Active) is {} defaultSku){await Choose(defaultSku);return;}
+if(selected=="custom")Line.CustomSpecifications=[new()];else if(Guid.TryParse(selected,out var id)){var s=specifications.Single(x=>x.Id==id);await Choose(s);return;}
+await Changed.InvokeAsync();}
+}

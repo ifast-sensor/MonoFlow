@@ -1,0 +1,45 @@
+<CascadingValue Name="ConfirmationBlockedReason" Value="Proposal.ConfirmationBlockedReason">
+@using System.Text.Json
+@if(Proposal.Kind is "word" or "excel"){<AgentOfficeEditProposalCard Proposal="Proposal"/>}
+else if(Proposal.Kind=="pdf"){<AgentPdfProposalCard Proposal="Proposal"/>}
+else if(AgentProposalCards.Component(PreviewType) is {} component){
+ <DynamicComponent Type="component" Parameters="CardParameters"/>
+}
+else if(Data is AgentQuotePreview d){<section class="panel proposal-card agent-proposal-card doc-card @DocumentTypeUi.Css(d.Kind)"><div class="panel-head"><h2><DocumentTypeBadge Kind="@d.Kind"/> @T[d.Kind=="quotation"?"新增报价草稿":"新增订单草稿"]</h2><span class="tag">@T[State]</span></div><div class="panel-body">
+<p><strong>@T.Format(Proposal.State=="confirmed"?"已创建 1 张{0}草稿，{1} 行明细。":"写入内容：新建 1 张{0}草稿，{1} 行明细。",T[d.Kind=="quotation"?"报价":"订单"],(d.Lines??[]).Count)</strong><br/>@T[ShowControls?"编号在确认保存时生成；不会发布报价、确认订单或发货。":"本项只保存草稿；其他动作按所列操作执行。"]</p>
+@if(!string.IsNullOrEmpty(d.Title)){<div class="proposal-facts"><div class="wide"><small>@T["标题"]</small><strong>@d.Title</strong></div></div>}
+<ContactSnapshotView Value="d.Contact" Label="报价 / 订单联系人"/><div class="proposal-facts"><div><small>@T["客户"]</small><strong>@d.CustomerCode · @d.CustomerName</strong></div><div><small>@T["负责人"]</small><span>@d.OwnerName</span></div><AgentProposalExecutor Proposal="Proposal" Name="@d.ExecutorName" Label="本次确认人"/><div><small>@T["业务日期"]</small><span>@d.Date.ToString("yyyy-MM-dd")</span></div>@if(d.ValidUntil.HasValue){<div><small>@T["报价有效期"]</small><span>@d.ValidUntil.Value.ToString("yyyy-MM-dd")</span></div>}<div><small>@T["币种"]</small><span>@T["CNY · 人民币"]</span></div><div><small>@T["收货人 / 电话"]</small><span><DocumentValue Value="@d.Recipient"/> · <DocumentValue Value="@d.Phone"/></span></div><div class="wide"><small>@T["收货地址"]</small><span><DocumentValue Value="@d.Address"/></span></div></div>
+</div><div class="table-wrap"><table><thead><tr><th>@T["产品 / SKU"]</th><th>@T["数量"]</th><th>@T["含税单价"]</th>@if((d.Lines??[]).Any(l=>l.DiscountPercent>0)){<th>@T["减免 %"]</th>}<th>@T["税率 %"]</th>@if((d.Lines??[]).Any(l=>l.AllocatedDiscount>0)){<th>@T["优惠分摊"]</th>}<th>@T["最终含税行金额"]</th><th>@T["交期"]</th></tr></thead><tbody>@foreach(var line in (d.Lines??[])){<tr><td class="text-cell"><SpecificationSummary ProductName="@line.ProductName" GroupName="@line.GroupName" Description="@line.Description" Json="@line.SpecificationJson"/>@if(line.Kind==ProductKinds.Service){<small>@T["服务"]</small>}</td><td class="nowrap">@line.Quantity.ToString("0.##") @T[line.Unit]</td><td class="nowrap"><DocumentValue Value='@((line.InclusiveUnitPrice)?.ToString("0.00####"))'/></td>@if((d.Lines??[]).Any(l=>l.DiscountPercent>0)){<td>@line.DiscountPercent</td>}<td>@line.TaxRate</td>@if((d.Lines??[]).Any(l=>l.AllocatedDiscount>0)){<td class="nowrap">@SalesUi.Money(line.AllocatedDiscount)</td>}<td class="nowrap">@SalesUi.Money(line.Gross)</td><td class="nowrap"><DocumentValue Value='@(line.DeliveryDate?.ToString("yyyy-MM-dd"))'/></td></tr>}</tbody></table></div><div class="panel-body">
+<div class="proposal-facts">@if(d.Totals.OriginalGross>d.Totals.Gross){<div><small>@T["优惠前含税总额"]</small><span>¥@SalesUi.Money(d.Totals.OriginalGross)</span></div><div><small>@T["整单优惠"]</small><span>¥@SalesUi.Money(d.Totals.OriginalGross-d.Totals.Gross)</span></div>}<div><small>@T["未税金额 / 税额"]</small><span>¥@SalesUi.Money(d.Totals.Net) / ¥@SalesUi.Money(d.Totals.Tax)</span></div><div><small>@T["含税合计"]</small><strong>¥@SalesUi.Money(d.Totals.Gross)</strong></div></div>
+@if(!string.IsNullOrWhiteSpace(d.DiscountReason)){<h3>@T["价格调整说明"]</h3><p class="preserve-lines">@d.DiscountReason</p>}<h3>@T["业务条款"]</h3><p class="preserve-lines"><DocumentValue Value="@d.Terms"/></p>
+@if(Proposal.State=="pending"){<p class="muted">@T[d.NeedsReview?"保存后仍须完成价格优惠复核，再进行发布或订单确认。":"保存后仍为草稿，后续状态操作在单据页面完成。"]</p>}
+<details><summary>@T["核对随单保存的产品参数与定价来源"]</summary>@foreach(var l in (d.Lines??[])){<p><strong>@l.ProductName</strong> · @T["价格版本"] @l.PriceRevision · @T[l.PriceSource=="sku"?"规格价格":l.PriceSource=="tier"?"阶梯价":"手工价格"] · @T["数量档位"] ≥ @l.TierMinimum</p>@foreach(var parameter in Parameters(l.ParameterSnapshot,T.Display.Numbers)){<p class="parameter">@parameter</p>}}</details>
+@if(ShowControls&&AgentProposalPresentation.CanReview(Proposal)){
+<p class="muted">@T.Format("有效期至 {0}。客户、型号或价格变化后需重新核对。",Proposal.ExpiresAt.ToLocalTime().ToString("HH:mm"))</p><AgentReviewControls ApprovalReady="Proposal.ApprovalReady" ReviewKey="@(Proposal.Id+"/"+Proposal.Hash)" Busy="Busy" ReviewText='@T["我已核对以上客户、明细、金额、条款及保存结果"]' ConfirmText='@T[d.Kind=="quotation"?"确认保存报价草稿":"确认保存订单草稿"]' Confirmed="Confirmed" Cancelled="Cancelled"/>
+}else if(ShowControls&&Proposal.State=="confirmed"){<p role="status">@T.Format("已保存：{0} · 草稿",Proposal.ResultNumber)</p><a class="button" href="@($"{(d.Kind=="quotation"?"quotations":"orders")}/{Proposal.ResultId}")">@T["查看单据 →"]</a>}
+else if(ShowControls){<p class="muted">@T["本提案未写入业务单据；如需继续，请重新描述需求。"]</p>}
+</div></section>}
+
+</CascadingValue>
+@code{
+ [Parameter,EditorRequired]public AgentProposal Proposal{get;set;}=null!;[Parameter]public bool Busy{get;set;}[Parameter]public bool ShowControls{get;set;}=true;[Parameter]public EventCallback Confirmed{get;set;}[Parameter]public EventCallback Cancelled{get;set;}[Parameter]public AgentOperationsPrecheck? Precheck{get;set;}[Parameter]public EventCallback Prechecked{get;set;}[Parameter]public EventCallback RecheckRequested{get;set;}
+ AgentQuotePreview? Data=>Proposal.Operation=="create"&&Proposal.Kind is "quotation" or "order"?JsonSerializer.Deserialize<AgentQuotePreview>(Proposal.PreviewJson):null;
+ string State=>AgentProposalPresentation.State(Proposal,"已保存");
+ internal static IEnumerable<string> Parameters(string json,NumberDisplayPolicy? display=null)
+ {
+  using var document=JsonDocument.Parse(json);var nodes=document.RootElement.EnumerateArray().ToArray();if(nodes.Length==0){yield return "无附加参数";yield break;}
+  foreach(var item in nodes){var label=item.GetProperty("Label").GetString();var unit=item.TryGetProperty("Unit",out var unitValue)?unitValue.GetString():null;var value=item.GetProperty("Value");var text="未填写";if(value.ValueKind==JsonValueKind.Object){foreach(var key in new[]{"NumberValue","TextValue","BoolValue"})if(value.TryGetProperty(key,out var v)&&v.ValueKind!=JsonValueKind.Null){text=key=="NumberValue"&&v.TryGetDecimal(out var number)?BusinessNumberFormatter.Parameter(number,display??new()):v.ValueKind is JsonValueKind.True?"是":v.ValueKind is JsonValueKind.False?"否":v.ToString();break;}}yield return label+"："+text+(string.IsNullOrWhiteSpace(unit)?"":" "+unit);}
+ }
+ Type? PreviewType=>AgentService.ProposalPreviewType(Proposal);
+ IDictionary<string,object> CardParameters{
+  get{
+   var args=new Dictionary<string,object>{[nameof(Proposal)]=Proposal,[nameof(Busy)]=Busy,[nameof(ShowControls)]=ShowControls,[nameof(Confirmed)]=Confirmed,[nameof(Cancelled)]=Cancelled};
+   if(PreviewType==typeof(AgentOperationsPlan)){
+    if(Precheck is not null)args[nameof(Precheck)]=Precheck;
+    args[nameof(Prechecked)]=Prechecked;
+    args[nameof(RecheckRequested)]=RecheckRequested;
+   }
+   return args;
+  }
+ }
+}

@@ -1,0 +1,13 @@
+<section class="panel knowledge-preview">
+ <div class="panel-head"><h2>@T["预览原件"] · @($"V{Version.Revision}") · @Version.Name</h2></div>
+ <div class="panel-body">
+ <FilePreview @key="Version.Id" Url="@(FileUrl+(KnowledgeUi.PreviewKind(Version.Name)=="image"?"?preview=true":""))" Format="@KnowledgeUi.PreviewKind(Version.Name)">
+  <Actions><FileDownload Url="@FileUrl" Label="下载原件"/><button type="button" class="button" @onclick="()=>Closed.InvokeAsync()">@T["收起"]</button></Actions>
+ </FilePreview>
+ </div>
+</section>
+@code{
+ [Parameter,EditorRequired]public KnowledgeVersion Version{get;set;}=null!;
+ [Parameter]public EventCallback Closed{get;set;}
+ string FileUrl=>$"/files/knowledge/{Version.Id}";
+}

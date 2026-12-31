@@ -1,0 +1,17 @@
+/* Isolated document surface: application tables, theme and typography must not alter Office layout. */
+:host { all: initial; display: block; width: max-content; color: #000; background: transparent; font: 12pt/normal Arial, "Microsoft YaHei", sans-serif; color-scheme: light; }
+.trial-docx { width: max-content; }
+.trial-docx .docx-wrapper { background: transparent; padding: 0; }
+.trial-xlsx { background: #fff; padding: 10px; border: 1px dashed #93c5fd; border-radius: 3px; }
+.trial-xlsx-head { display: flex; justify-content: space-between; gap: 12px; font-size: 11px; color: #4b5563; margin-bottom: 6px; }
+.trial-xlsx-head strong { color: #111827; }
+.trial-xlsx-head span { margin-left: auto; }
+.trial-xlsx-pagehead { font-size: 11px; color: #111827; border-bottom: 1px solid #003366; padding-bottom: 3px; margin-bottom: 6px; }
+.trial-xlsx-grid { border-collapse: collapse; table-layout: fixed; }
+.trial-xlsx-grid th { background: #f3f4f6; color: #6b7280; font-weight: 400; font-size: 9px; border: 1px solid #d1d5db; padding: 0; text-align: center; height: 17px; }
+.trial-xlsx-grid td { padding: 1px 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 11px; }
+.trial-xlsx-grid .rownum { width: 26px; background: #f3f4f6; color: #6b7280; font-size: 9px; font-weight: 400; text-align: center; border: 1px solid #d1d5db; }
+.trial-xlsx-sheet { margin-bottom: 24px; }
+.trial-xlsx-sheet:last-child { margin-bottom: 0; }
+.trial-xlsx-paper { position: relative; width: max-content; }
+.trial-xlsx-paper img { max-width: none; }

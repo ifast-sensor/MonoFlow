@@ -1,0 +1,50 @@
+@inject NavigationManager Navigation
+@inject IJSRuntime JS
+<div class="page-link-qr @(Inline?"page-link-inline":"")">
+ @if(Inline){
+  <div class="page-link-summary">
+   <strong>@T[Label]</strong>
+   @if(Description is not null){<p>@T[Description]</p>}
+   <button type="button" class="page-link-copy" @onclick="Copy">@T["复制链接"]</button>
+   @if(!open&&notice is not null){<small role="status">@T[notice]</small>}
+  </div>
+  @if(qrImage is not null){<button type="button" class="page-link-thumbnail" @onclick="Open" aria-label='@T["放大二维码"]' title='@T["放大二维码"]'><img src="@qrImage" width="112" height="112" alt='@T["手机访问二维码"]'/></button>}
+  else if(error is not null){<small role="alert">@T[error]</small>}
+ }else{
+  <button type="button" class="button page-link-trigger" @onclick="Open">@T[Label]</button>
+ }
+ @if(open){
+  <DocumentActionDialog Title="手机扫码打开" Closed="Close">
+   <div class="page-link-content">
+    @if(qrImage is not null){<img class="page-link-image" src="@qrImage" width="256" height="256" alt='@T["手机访问二维码"]'/>}
+    <p>@T["使用微信扫一扫打开，手机未登录时需先登录易单。"]</p>
+    @if(new Uri(url).IsLoopback){<p class="muted">@T["当前是本机地址，请从手机可访问的站点地址打开此页面后再扫码。"]</p>}
+    @if(error is not null){<p role="alert">@T[error]</p>}
+    <label>@T["页面链接"]<input class="page-link-url" value="@url" readonly aria-label='@T["页面链接"]'/></label>
+    <button type="button" class="button" @onclick="Copy">@T["复制链接"]</button>
+    @if(notice is not null){<small role="status">@T[notice]</small>}
+    <small class="muted">@T["此二维码用于在手机打开页面，不会登录当前电脑。"]</small>
+   </div>
+  </DocumentActionDialog>
+ }
+</div>
+@code{
+ [Parameter]public string Label{get;set;}="手机继续";
+ [Parameter]public string? TargetPath{get;set;}
+ [Parameter]public bool Login{get;set;}
+ [Parameter]public bool Inline{get;set;}
+ [Parameter]public string? Description{get;set;}
+ bool open;string url="";string? qrImage,error,notice;
+ protected override void OnParametersSet(){if(Inline||open)UpdateLink();}
+ void Open(){open=true;UpdateLink();}
+ void Close(){open=false;notice=null;}
+ void UpdateLink()
+ {
+  var next=PageLink.CreateUrl(Navigation.BaseUri,TargetPath,Login);
+  if(next==url)return;
+  url=next;notice=error=null;qrImage=null;
+  try{qrImage=PageLink.CreateQrImage(url);}
+  catch(QRCoder.Exceptions.DataTooLongException){error="页面链接过长，无法生成二维码，请复制链接到手机打开。";}
+ }
+ async Task Copy(){try{notice=await JS.InvokeAsync<bool>("monoMessages.copy",url)?"已复制":"复制失败，请选择文字复制。";}catch(JSException){notice="复制失败，请选择文字复制。";}}
+}

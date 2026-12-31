@@ -1,0 +1,26 @@
+@page "/system/display"
+@attribute [Authorize]
+@inject SystemDisplaySettingsService Settings
+@inject WorkspaceService Workspace
+@inject LanguageNotifications Notifications
+<WorkspacePageTitle/>
+<div class="heading"><h1>@T["系统设置"]</h1></div>
+<InternalTabs Busy="busy"><div class="system-settings">
+<Feedback Error="@error" Success="@success" Busy="busy"/>
+@if(allowed){
+<div class="settings-cards">
+<section class="panel settings-wide"><div class="panel-head"><h2>@T["品牌"]</h2></div><form class="panel-body" @onsubmit="SaveBrand" @onsubmit:preventDefault><fieldset disabled="@busy"><div class="form-grid"><label>@T["产品名称"]<input @bind="name" maxlength="40" required/></label><label>@T["产品副标题"]<input @bind="subtitle" maxlength="60" required/></label><label>@T["品牌简称"]<input @bind="initial" maxlength="4" required/></label><label>@T["版权文案"]<input @bind="copyright" maxlength="200" required/></label></div><p class="muted">@T["版权文案可使用 {Year}。品牌仅改变界面显示，历史单据和输出保持原样。"]</p><button class="button primary">@T["保存品牌"]</button></fieldset></form></section>
+<section class="panel"><div class="panel-head"><h2>@T["数值显示"]</h2></div><form class="panel-body" @onsubmit="SaveNumbers" @onsubmit:preventDefault><fieldset disabled="@busy"><div class="form-grid"><label>@T["参数小数位数"]<input type="number" min="0" max="10" @bind="parameters"/></label><label>@T["单价小数位数"]<input type="number" min="2" max="6" @bind="prices"/></label></div><p>@T["显示示例"]：@BusinessNumberFormatter.Parameter(0.754321m,new(parameters,prices)) · @BusinessNumberFormatter.Price(12800.123456m,new(parameters,prices))</p><p class="muted">@T["金额固定两位，数量按整数展示。显示精度不改变存储和计算。"]</p><button class="button primary">@T["保存数值显示"]</button></fieldset></form></section>
+<section class="panel"><div class="panel-head"><h2>@T["系统默认语言"]</h2></div><form class="panel-body" @onsubmit="SaveLanguage" @onsubmit:preventDefault><fieldset disabled="@busy"><select aria-label='@T["系统默认语言"]' @bind="language"><option value="zh-CN">中文</option><option value="en-US">English</option></select><p class="muted">@T["只影响跟随系统的用户，不覆盖个人明确选择。"]</p><button class="button primary">@T["保存默认语言"]</button></fieldset></form></section>
+</div>
+}
+</div></InternalTabs>
+@code{
+ bool allowed,busy;Guid company;string? error,success;SystemDisplaySettings saved=new(new(),new(),new());string name="",subtitle="",initial="",copyright="",language="zh-CN";int parameters=3,prices=2;
+ protected override async Task OnInitializedAsync(){try{var a=await Workspace.MeAsync();a.Require("system.setting");company=a.CompanyId;allowed=true;await Load();}catch(RuleViolation ex){error=ex.Message;}}
+ async Task Load(){saved=await Settings.GetAsync();name=saved.Branding.Name;subtitle=saved.Branding.Subtitle;initial=saved.Branding.Initial;copyright=saved.Branding.Copyright;parameters=saved.Numbers.ParameterDigits;prices=saved.Numbers.PriceDigits;language=saved.Language.Language;}
+ Task SaveBrand()=>Save(()=>Settings.SaveBrandingAsync(new(name,subtitle,initial,copyright,saved.Branding.Revision),Guid.NewGuid()));
+ Task SaveNumbers()=>Save(()=>Settings.SaveNumbersAsync(new(parameters,prices,saved.Numbers.Revision),Guid.NewGuid()));
+ Task SaveLanguage()=>Save(()=>Settings.SaveLanguageAsync(new(language,saved.Language.Revision),Guid.NewGuid()));
+ async Task Save(Func<Task<Guid>> action){busy=true;error=null;success=null;try{await action();saved=await Settings.GetAsync();Notifications.Publish(company,Guid.Empty);success="配置已保存";}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}}
+}

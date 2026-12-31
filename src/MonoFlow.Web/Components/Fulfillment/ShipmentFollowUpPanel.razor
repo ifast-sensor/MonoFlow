@@ -1,0 +1,38 @@
+@inject ShipmentService Shipments
+@if(Shipment.Purpose=="sale"&&(Shipment.SourceKind=="direct"||Shipment.OriginalSourceKind=="direct")){
+ <section class="panel"><div class="panel-body">
+ <strong>@T[Shipment.OrderId is not null?"先行发货 · 已关联订单":Shipment.Status is "posted" or "received"?"销售发货 · 待关联订单":Shipment.AdvanceApproved?"本版本已批准先行发货":"销售先行发货"]</strong>
+ @if(Shipment.AdvanceReason.Length>0){<p class="muted">@Shipment.AdvanceReason · @Shipment.AdvanceApprovedAt?.ToLocalTime().ToString("yyyy-MM-dd HH:mm")</p>}
+ <Feedback Error="@error" Busy="busy"/>
+ @if(Shipment.SourceKind=="direct"){
+ <div class="actions">
+ @if(Shipment.Status=="draft"&&ResourceAuthorization.For(Shipment).Can(Actor,"shipment.release")){<button class="button" disabled="@(Disabled||busy)" @onclick='()=>Open("release")'>@T["批准先行发货"]</button>}
+ @if(Shipment.Status is "posted" or "received"&&Actor.Has("order.view")&&ResourceAuthorization.For(Shipment).Can(Actor,"shipment.write")&&ResourceAuthorization.For(Shipment).Can(Actor,"shipment.confirm")){<button class="button" disabled="@(Disabled||busy)" @onclick='()=>Open("link")'>@T["关联订单"]</button>}
+ </div>}
+ </div></section>
+}
+@if(mode.Length>0){<EditDrawer Title='@(mode=="release"?"批准销售先行发货":"关联已有发货到订单")' Busy="busy" Closed="Close" Submit="Save" SaveLabel="确认办理" SaveDisabled='@(mode=="link"&&order is null)'>
+ <Feedback Error="@error"/>
+ @if(mode=="release"){<p>@T["仅放行当前版本；修改待发货单后须重新放行，实际发货仍需另行确认。"]</p>}
+ else{
+ <p>@T["只关联已有发货，不创建新发货；原日期和收货资料保留。"]</p>
+ <div class="actions"><input aria-label='@T["搜索关联订单"]' placeholder='@T["订单号或客户名称"]' @bind="query.Search"/><button type="button" class="button" disabled="busy" @onclick="Search">@T["查找"]</button></div>
+ <label>@T["订单"]<select aria-label='@T["关联订单"]' value="@(order?.Id??Guid.Empty)" @onchange="SelectOrder"><option value="@Guid.Empty">@T["请选择同客户订单"]</option>@foreach(var item in sources.Items.Where(o=>o.CustomerId==Shipment.CustomerId)){<option value="@item.Id">@item.Number · @item.CustomerName</option>}</select></label>
+ <ListPager Total="sources.Total" Page="query.Page" PageSize="query.PageSize" Busy="busy" PageChanged="Page"/>
+ @if(order is not null){@foreach(var line in Shipment.Lines){<label>@line.ProductCode · @line.Effective.ToString("0") @line.Unit<select aria-label='@T["对应订单行"]' @bind="mapping[line.Id]"><option value="@Guid.Empty">@T["请选择对应明细"]</option>@foreach(var target in order.Lines.Where(l=>l.RequiresShipment&&l.ProductId==line.ProductId&&LineSpecification.Read(l.SpecificationJson).SpecificationId==line.SpecificationId&&l.Unit==line.Unit)){<option value="@target.Id">@target.Position · @target.ProductCode · @T["待发"] @target.RemainingQuantity.ToString("0")</option>}</select></label>}}
+ }
+ <label>@T[mode=="release"?"先行发货原因":"关联说明"]<textarea aria-label='@T["办理说明"]' @bind="reason" maxlength="1000"></textarea></label>
+ </EditDrawer>}
+@code {
+ [Parameter,EditorRequired]public Shipment Shipment{get;set;}=null!;
+ [Parameter,EditorRequired]public Actor Actor{get;set;}=null!;
+ [Parameter]public bool Disabled{get;set;}
+ [Parameter]public EventCallback Changed{get;set;}
+ string mode="",reason="";string? error;bool busy;Guid key;ListQuery query=new();PageResult<SalesDocument> sources=new([],0,1,20);SalesDocument? order;Dictionary<Guid,Guid> mapping=[];
+ async Task Open(string value){mode=value;reason="";error=null;order=null;key=Guid.NewGuid();mapping=Shipment.Lines.ToDictionary(l=>l.Id,_=>Guid.Empty);if(value=="link"){query=new(){Search=Shipment.CustomerName};await Search();}}
+ void Close(){if(!busy)mode="";}
+ async Task Search(){try{sources=await Shipments.SourcesAsync(query);}catch(RuleViolation ex){error=ex.Message;}}
+ async Task Page(int page){query.Page=page;await Search();}
+ async Task SelectOrder(ChangeEventArgs e){order=null;foreach(var rowId in mapping.Keys.ToArray())mapping[rowId]=Guid.Empty;if(Guid.TryParse(e.Value?.ToString(),out var id)&&id!=Guid.Empty)try{order=await Shipments.SourceAsync(id);}catch(RuleViolation ex){error=ex.Message;}}
+ async Task Save(){if(busy||Disabled)return;busy=true;error=null;try{if(mode=="release")await Shipments.ReleaseBeforeOrderAsync(new(Shipment.Id,Shipment.Version,reason,key));else if(order is not null)await Shipments.LinkOrderAsync(new(Shipment.Id,Shipment.Version,order.Id,order.Version,mapping,reason,key));mode="";await Changed.InvokeAsync();}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}}
+}

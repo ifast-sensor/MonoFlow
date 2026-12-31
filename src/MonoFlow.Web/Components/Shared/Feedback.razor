@@ -1,0 +1,25 @@
+@inject IServiceProvider Services
+@if(Busy){<div role="status" class="operation-progress"><BusySpinner/>@T[BusyText]</div>}
+@if(!string.IsNullOrEmpty(Error)){<div role="alert" class="error" tabindex="-1" @ref="errorElement">@T[Error]</div>}
+@if(!Busy&&!string.IsNullOrEmpty(Success)&&(Inline||Notices is null)){<div role="status" class="success">@T[Success]</div>}
+@code{
+ [Parameter]public string? Error{get;set;}
+ [Parameter]public string? Success{get;set;}
+ [Parameter]public bool Busy{get;set;}
+ [Parameter]public string BusyText{get;set;}="正在处理，请稍候…";
+ [CascadingParameter(Name="FeedbackInline")]public bool Inline{get;set;}
+ OperationNotices? Notices=>Services.GetService<OperationNotices>();
+ ElementReference errorElement;bool focusError;
+ string? shownError,shownSuccess;OperationNotice? published;
+ protected override void OnParametersSet(){
+  if(Inline&&!string.IsNullOrEmpty(Error)&&Error!=shownError)focusError=true;
+  if(Notices is { } notices){
+   if(!Inline&&!string.IsNullOrEmpty(Error)&&Error!=shownError){notices.Show(Error,"error");published=notices.Current;}
+   else if(string.IsNullOrEmpty(Error)&&shownError is not null&&ReferenceEquals(notices.Current,published)&&published?.Kind=="error"){notices.Clear();published=null;}
+   if(!Inline&&!Busy&&string.IsNullOrEmpty(Error)&&!string.IsNullOrEmpty(Success)&&Success!=shownSuccess){notices.Show(Success);published=notices.Current;}
+  }
+  shownError=Error;if(!Busy)shownSuccess=Success;
+ }
+ protected override async Task OnAfterRenderAsync(bool firstRender){if(focusError){focusError=false;if(Services.GetService<IJSRuntime>() is { } js)try{await js.InvokeVoidAsync("monoFeedback.focus",errorElement);}catch(JSDisconnectedException){}}await base.OnAfterRenderAsync(firstRender);}
+ public override void Dispose(){if(Notices is { } notices&&published?.Kind=="error"&&ReferenceEquals(notices.Current,published))notices.Clear();base.Dispose();}
+}

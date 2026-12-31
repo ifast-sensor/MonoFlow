@@ -1,0 +1,7 @@
+.browser-voice-input{position:relative;display:inline-flex;flex:none}
+.voice-button{display:grid;place-items:center;width:36px;height:36px;padding:7px;border:0;border-radius:50%;background:transparent;color:var(--ui-muted,#66808c)}
+.voice-button[hidden],.browser-voice-input[hidden]{display:none}
+.voice-button svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.voice-button:hover:not(:disabled),.voice-button[aria-pressed=true]{background:var(--ui-accent-soft,#e7f3f1);color:var(--ui-accent,#167e7f)}
+.voice-button:focus-visible{outline:2px solid var(--ui-focus-ring,#167e7f);outline-offset:2px}
+.voice-status{position:absolute;right:0;bottom:calc(100% + 8px);width:max-content;max-width:min(260px,calc(100vw - 80px));padding:7px 10px;border:1px solid var(--ui-line,#dce7e9);border-radius:8px;background:var(--ui-surface,#fff);box-shadow:var(--ui-popup-shadow,0 4px 16px #17333f12);color:var(--ui-ink,#537680);font-size:12px;line-height:1.6;z-index:5}

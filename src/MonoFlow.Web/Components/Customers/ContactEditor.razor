@@ -1,0 +1,23 @@
+@inject WorkspaceService Workspace
+@inject IJSRuntime JS
+<div class="document-contact">
+@if(Editable&&!expanded){<div class="contact-overview"><ContactSnapshotView Value="Current" Label="@Label"/><button type="button" class="text-button" aria-expanded="false" @ref="toggle" @onclick="Expand">@T[HasContact?"编辑联系人":"选择联系人"]</button></div>}
+else if(Editable){<div class="contact-fields" @ref="fields">
+@if(customer is not null){<div class="form-grid"><label>@T["查找联系人"]<input aria-label='@T["查找联系人"]' value="@search" @oninput="e=>search=e.Value?.ToString()??string.Empty" placeholder='@T["姓名或电话"]'/></label><label>@T[Label]<select aria-label="@T[Label]" value="@(Value?.Id?.ToString()??string.Empty)" @onchange="Select"><option value="">@T["临时联系人 / 手填"]</option>@if(Value?.Id is Guid previous&&!customer.Contacts.Any(x=>x.Active&&x.Id==previous)){<option value="@previous">@Value.Name · @T["单据快照"]</option>}@foreach(var c in customer.Contacts.Where(c=>c.Active&&(search.Length==0||c.Name.Contains(search,StringComparison.OrdinalIgnoreCase)||c.Phone.Contains(search,StringComparison.OrdinalIgnoreCase)))){<option value="@c.Id">@c.Name @(c.JobTitle.Length>0?" · "+c.JobTitle:"")</option>}</select></label></div>}
+<div class="form-grid"><label>@T[Label]<input aria-label='@T[Label+"姓名"]' value="@Current.Name" maxlength="80" @onchange='e=>Update(Current with{Name=Text(e)})'/></label><label>@T["联系人电话"]<input aria-label='@T["联系人电话"]' value="@Current.Phone" maxlength="50" @onchange='e=>Update(Current with{Phone=Text(e)})'/></label><label>@T["联系人邮箱"]<input aria-label='@T["联系人邮箱"]' value="@Current.Email" maxlength="160" @onchange='e=>Update(Current with{Email=Text(e)})'/></label></div>
+<div class="actions"><button class="text-button" type="button" @onclick="Collapse">@T["收起"]</button><span class="muted">@T["联系人信息随单据一起保存。"]</span><button class="text-button" type="button" @onclick="()=>Update(ContactSnapshot.Empty)">@T["清空联系人"]</button>@if(canMaintain&&customer is not null&&Current.Id is null&&Current.Name.Length>0){<button class="button" type="button" disabled="@saving" @onclick="SaveAsContact">@T["新增客户联系人"]</button>}</div>
+</div>}else{<ContactSnapshotView Value="Current" Label="@Label"/>}
+@if(error is not null){<p class="form-error" role="alert">@error</p>}
+</div>
+@code{
+ [Parameter]public Guid CustomerId{get;set;}[Parameter]public ContactSnapshot? Value{get;set;}[Parameter]public EventCallback<ContactSnapshot?> ValueChanged{get;set;}[Parameter]public string Label{get;set;}="商务联系人";[Parameter]public bool Editable{get;set;}
+ Customer? customer;Guid loaded;bool wasEditable,canMaintain,saving,expanded,focusEditor,focusSummary;ElementReference fields,toggle;string search="";string? error;
+ ContactSnapshot Current=>Value??ContactSnapshot.Empty;bool HasContact=>!string.IsNullOrWhiteSpace(Current.Name)||!string.IsNullOrWhiteSpace(Current.Phone)||!string.IsNullOrWhiteSpace(Current.Email);static string Text(ChangeEventArgs e)=>e.Value?.ToString()??"";
+ protected override async Task OnParametersSetAsync(){if(loaded==CustomerId&&wasEditable==Editable)return;loaded=CustomerId;wasEditable=Editable;expanded=false;customer=null;canMaintain=false;search="";error=null;if(!Editable||CustomerId==Guid.Empty)return;try{var actor=await Workspace.MeAsync();if(!actor.Has("customer.view"))return;customer=await Workspace.CustomerAsync(CustomerId);canMaintain=ResourceAuthorization.For("customer",customer.Access).Can(actor,"customer.write");if(Value is null)await Update(DocumentContacts.Resolve(customer,null));}catch(RuleViolation){customer=null;}}
+ void Expand(){expanded=true;focusEditor=true;}
+ void Collapse(){expanded=false;focusSummary=true;}
+ protected override async Task OnAfterRenderAsync(bool firstRender){if(focusEditor){focusEditor=false;await JS.InvokeVoidAsync("monoContactEditor.open",fields);}if(focusSummary){focusSummary=false;await JS.InvokeVoidAsync("monoContactEditor.close",toggle);}await base.OnAfterRenderAsync(firstRender);}
+ Task Update(ContactSnapshot value)=>ValueChanged.InvokeAsync(value);
+ async Task Select(ChangeEventArgs e){search="";if(Guid.TryParse(Text(e),out var id)&&customer?.Contacts.SingleOrDefault(c=>c.Id==id&&c.Active) is Contact c)await Update(ContactSnapshot.From(c));else await Update(Current with{Id=null});}
+ async Task SaveAsContact(){if(customer is null||saving)return;saving=true;error=null;try{Current.Validate();var c=new Contact{Name=Current.Name,Phone=Current.Phone,Email=Current.Email};customer.Contacts.Add(c);await Workspace.SaveCustomerAsync(customer);customer=await Workspace.CustomerAsync(CustomerId);await Update(ContactSnapshot.From(c));}catch(RuleViolation ex){error=T[ex.Message];customer=await Workspace.CustomerAsync(CustomerId);}finally{saving=false;}}
+}

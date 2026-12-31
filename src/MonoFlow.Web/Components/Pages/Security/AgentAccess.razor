@@ -1,0 +1,77 @@
+@page "/account/agent-access"
+@attribute [Authorize]
+@inject PersonalApiTokens Tokens
+@inject NavigationManager Nav
+@inject IJSRuntime JS
+
+<WorkspacePageTitle/>
+<div class="heading"><h1>@T["Agent 接入"]</h1></div>
+<Feedback Error="@error" Success="@notice"/>
+<section class="panel">
+    <div class="panel-head"><h2>@T["MCP 服务地址"]</h2></div>
+    <div class="panel-body">
+        <code>@Address</code> <button class="button" @onclick="()=>Copy(Address)">@T["复制地址"]</button>
+        <p class="muted">@T["将 YOUR_API_TOKEN 替换为下方创建的 Token；已有其他服务时合并配置，保留原有内容。"]</p>
+        @foreach(var example in Examples)
+        {
+            <details>
+                <summary>@example.Client @T["配置示例"]</summary>
+                <p class="muted">@T[example.Hint]</p>
+                <pre>@example.Config</pre>
+                <button class="button" @onclick="()=>Copy(example.Config)">@T["复制配置"]</button>
+            </details>
+        }
+    </div>
+</section>
+<section class="panel">
+    <div class="panel-head"><h2>@T["我的 API Token"]</h2></div>
+    <div class="panel-body">
+        <p>@T["使用这个 Token 的应用可以用你的账号查资料、开单和改单，权限随账号实时变化。"]</p>
+        <form @onsubmit="Create" @onsubmit:preventDefault>
+            <label>@T["Token 名称"] <input @bind="name" maxlength="80" required placeholder="WorkBuddy"/></label>
+            <button class="button primary" disabled="@busy">@T["创建 API Token"]</button>
+        </form>
+        @if(secret is not null)
+        {
+            <p>@T["请复制并保存此 Token，仅在本次创建时显示。"]</p>
+            <code>@secret</code> <button class="button" @onclick="()=>Copy(secret)">@T["复制 Token"]</button>
+            <button class="button" @onclick="()=>secret=null">@T["关闭"]</button>
+        }
+    </div>
+    @if(items.Count>0)
+    {
+        <div class="table-wrap"><table><thead><tr><th>@T["名称"]</th><th>@T["创建时间"]</th><th>@T["最近使用"]</th><th>@T["操作"]</th></tr></thead>
+        <tbody>@foreach(var item in items)
+        {
+            <tr><td>@item.Name</td><td>@Time(item.CreatedAt)</td><td>@Time(item.LastUsedAt)</td><td>
+            @if(item.RevokedAt.HasValue){<span class="muted">@T["已撤销"]</span>}
+            else if(confirm==item.Id){<button class="button danger" disabled="@busy" @onclick="()=>Revoke(item.Id)">@T["确认撤销"]</button> <button class="button" @onclick="()=>confirm=null">@T["取消"]</button>}
+            else{<button class="button" @onclick="()=>confirm=item.Id">@T["撤销"]</button>}
+            </td></tr>
+        }</tbody></table></div>
+    }
+</section>
+@code{
+    string Address=>Nav.ToAbsoluteUri("mcp").AbsoluteUri;
+    IEnumerable<(string Client,string Hint,string Config)> Examples=>[
+        ("WorkBuddy","在客户端 MCP 设置中添加以下 JSON 配置。",JsonConfig("streamableHttp")),
+        ("Qoder","在 Qoder 的 MCP 设置中添加以下 JSON；CLI 可合并到 ~/.qoder/settings.json。",JsonConfig("http")),
+        ("Codex","将以下 TOML 配置添加到 ~/.codex/config.toml，保存后重新连接 MCP 服务。",CodexConfig)
+    ];
+    string JsonConfig(string transport)=>System.Text.Json.JsonSerializer.Serialize(new{mcpServers=new{MonoFlow=new{type=transport,url=Address,headers=new{Authorization="Bearer YOUR_API_TOKEN"}}}},new System.Text.Json.JsonSerializerOptions{WriteIndented=true});
+    string CodexConfig=>$"[mcp_servers.MonoFlow]\nurl = {System.Text.Json.JsonSerializer.Serialize(Address)}\nhttp_headers = {{ Authorization = \"Bearer YOUR_API_TOKEN\" }}";
+    IReadOnlyList<PersonalTokenInfo> items=[];
+    string name=""; string? secret,error,notice;
+    bool busy; Guid? confirm;
+    static string Time(DateTime? utc)=>utc is DateTime time?TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(time,DateTimeKind.Utc),TimeZoneInfo.FindSystemTimeZoneById("Asia/Shanghai")).ToString("yyyy-MM-dd HH:mm"):"—";
+    protected override async Task OnInitializedAsync()=>await Run(async()=>items=await Tokens.ListAsync());
+    Task Create()=>Run(async()=>{secret=await Tokens.CreateAsync(name);name="";items=await Tokens.ListAsync();});
+    Task Revoke(Guid id)=>Run(async()=>{await Tokens.RevokeAsync(id);confirm=null;secret=null;items=await Tokens.ListAsync();});
+    async Task Copy(string value)=>notice=await JS.InvokeAsync<bool>("monoMessages.copy",value)?"已复制":"请手动复制";
+    async Task Run(Func<Task> action)
+    {
+        if(busy)return;
+        busy=true;error=notice=null;
+        try{await action();}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}
+    }
+}

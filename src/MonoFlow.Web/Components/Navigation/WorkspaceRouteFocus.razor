@@ -1,0 +1,12 @@
+@inject IJSRuntime JS
+@code {
+    [Parameter] public string Path { get; set; } = "";
+    string? focusedPath;
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if(focusedPath == Path) return;
+        focusedPath = Path;
+        try { await JS.InvokeVoidAsync("monoInternalTabs.focusPage"); }
+        catch(JSDisconnectedException) { }
+    }
+}

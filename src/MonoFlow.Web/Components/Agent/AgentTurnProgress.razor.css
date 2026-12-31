@@ -1,0 +1,13 @@
+.agent-progress{border:1px solid var(--ui-line,#dce7e9);border-radius:12px;background:var(--ui-surface-subtle,#f5f9f9);margin:12px 0;padding:12px 16px;font-size:14px}.agent-progress summary{cursor:pointer}.agent-progress summary small{margin-left:auto;color:var(--ui-muted,#66808c)}.progress-dot{width:8px;height:8px;background:var(--ui-muted,#66808c);border-radius:50%;flex-shrink:0}.agent-progress ol{list-style:none;padding:0;margin:12px 0 0}.agent-progress li{display:flex;align-items:flex-start;gap:10px;padding:7px 0;overflow-wrap:anywhere}.agent-progress li small{margin-left:12px;color:var(--ui-muted,#66808c)}.progress-commentary{color:var(--ui-ink,#49616d)}
+
+.progress-summary{margin:4px 0 0;color:var(--ui-muted,#6a808a);font-size:12px;line-height:1.65;white-space:normal}
+
+.step-icon{display:flex;align-items:center;justify-content:center;flex:0 0 20px;height:23px;color:var(--ui-muted,#66808c)}.step-icon ::deep svg{width:17px;height:17px;display:block}.step-content{flex:1;min-width:0}.step-content .agent-answer>:first-child{margin-top:0}.step-content .agent-answer>:last-child{margin-bottom:0}
+.progress-stage+.progress-stage{border-top:1px solid var(--ui-line,#dce7e9);margin-top:16px;padding-top:12px}
+.progress-stage-heading{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 12px;margin:12px 0 0;font-weight:600;color:var(--ui-ink,#49616d)}
+.progress-stage-heading>span{min-width:0;overflow-wrap:anywhere}.progress-stage-heading small{white-space:nowrap}
+.progress-stage-heading small,.progress-stage-answer>small{font-weight:400;color:var(--ui-muted,#66808c);font-size:12px}
+.progress-stage-answer{margin-top:12px}
+
+.agent-thinking{margin:.6rem 0;font-size:.85rem;color:var(--ui-muted,#617986)}.agent-thinking summary{cursor:pointer}.agent-thinking .agent-status-line{display:inline-flex;max-width:calc(100% - 20px);vertical-align:middle}.thinking-text{white-space:pre-wrap;overflow-wrap:anywhere;max-height:22rem;overflow:auto;padding:.7rem;border-left:2px solid var(--ui-line,#dce7e9);margin-top:.5rem;line-height:1.7}
+.progress-source{display:inline-block;flex:none;padding:1px 5px;border:1px solid var(--ui-line,#dce7e9);border-radius:4px;font-size:10px;font-weight:400;line-height:1.5;color:var(--ui-muted,#66808c);white-space:nowrap}.progress-caption{white-space:nowrap;flex:none}

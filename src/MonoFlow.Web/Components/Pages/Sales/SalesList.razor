@@ -1,0 +1,72 @@
+@inherits WorkspaceListComponentBase<SalesQuery>
+@page "/quotations"
+@page "/orders"
+@attribute [Authorize]
+@inject AgentService Agent
+@inject WorkspaceDrafts Drafts
+@inject SalesService Sales
+@inject WorkspaceService Workspace
+@inject NavigationManager Navigation
+<WorkspacePageTitle Title="@title"/>
+<DocumentHeader Kind="@DocumentKind" ShowTypeBadge="false"><Title>@T[title]</Title><Metadata>@T[orders?"查看成交内容，维护交期与收货资料":"从报价草稿到客户接受，再生成销售订单"]</Metadata><Actions>@if(!orders&&actor?.Has("quotation.write")==true&&actor.Has("quotation.amount.read")){<a class="button primary" href="quotations/new">@T["＋ 新建报价"]</a>}@if(orders&&actor is not null&&ResourceAuthorization.For("order",new(actor.CompanyId,actor.Id)).Can(actor,"order.view")&&ResourceAuthorization.For("order",new(actor.CompanyId,actor.Id)).Can(actor,"order.write")&&ResourceAuthorization.For("order",new(actor.CompanyId,actor.Id)).Can(actor,"order.amount.read")){<a class="button primary" href="orders/new">@T["＋ 新建订单"]</a>}@if(orders&&actor is not null&&new[]{"contract.view","contract.write","contract.amount.read"}.All(p=>ResourceAuthorization.For("contract",new(actor.CompanyId,actor.Id)).Can(actor,p))){<button type="button" class="button" disabled="@launchingContract" title='@T["在小易会话中添加合同原件并发送。"]' @onclick="StartContractEntry">@T["从销售合同录入"]</button>}</Actions></DocumentHeader>
+
+<InternalTabs Busy="busy">
+<Feedback Error="@error" Busy="busy"/>
+<CustomerListContext CustomerId="CustomerId" ClearHref="@(orders?"orders":"quotations")"/>
+<section class="panel doc-panel @DocumentTypeUi.Css(DocumentKind)"><form @onsubmit="Search" @onsubmit:preventDefault><fieldset class="filters list-filters" disabled="@busy"><label class="filter-search">@T["搜索"]<input class="search" placeholder='@T["单号、客户、标题、产品或业务描述"]' aria-label='@T["搜索单据"]' @bind="query.Search" @bind:event="oninput" maxlength="100"/></label><label>@T["状态"]<select aria-label='@T["单据状态"]' @bind="query.Status"><option value="all">@T["全部状态"]</option>@foreach(var state in orders?new[]{"draft","confirmed","closed","cancelled"}:new[]{"draft","issued","accepted","declined","void"}){<option value="@state">@T[SalesUi.State(state)]</option>}</select></label>@if(orders){<label>@T["交付进度"]<select aria-label='@T["交付进度"]' @bind="query.DeliveryProgress"><option value="all">@T["全部"]</option>@foreach(var progress in new[]{"unshipped","partial","fulfilled","received","delivery_ended","not_required"}){<option value="@progress">@T[SalesUi.DeliveryState(progress=="received"?"fulfilled":progress,progress=="received"?"received":"")]</option>}</select></label>}
+@if(ShowSettlement){<ReceiptFilter Label="回款状态" @bind-Value="query.CollectionStatus"/><InvoiceFilter @bind-Value="query.InvoiceStatus"/>}
+<button class="button primary" type="submit">@T["查询"]</button><button class="button" type="button" @onclick="Reset">@T["重置"]</button><AdvancedFilters ActiveCount="AdvancedCount"><ChildContent><label>@T["单据日期从"]<DateInput aria-label='@T["单据日期从"]' @bind-Value="query.DateFrom"/></label><label>@T["单据日期至"]<DateInput aria-label='@T["单据日期至"]' @bind-Value="query.DateTo"/></label>@if(actor?.Has(orders?"order.amount.read":"quotation.amount.read")==true){<label>@T["最低含税金额"]<input type="number" min="0" step="0.01" aria-label='@T["最低含税金额"]' @bind="query.MinGross" @bind:event="oninput"/></label><label>@T["最高含税金额"]<input type="number" min="0" step="0.01" aria-label='@T["最高含税金额"]' @bind="query.MaxGross" @bind:event="oninput"/></label>}</ChildContent><Summary>
+@if(query.DateFrom.HasValue){<span class="tag">@T["单据日期从"]：@query.DateFrom.Value.ToString("yyyy-MM-dd")</span>}
+@if(query.DateTo.HasValue){<span class="tag">@T["单据日期至"]：@query.DateTo.Value.ToString("yyyy-MM-dd")</span>}
+@if(actor?.Has(orders?"order.amount.read":"quotation.amount.read")==true){@if(query.MinGross.HasValue){<span class="tag">@T["最低含税金额"]：@SalesUi.Money(query.MinGross)</span>}@if(query.MaxGross.HasValue){<span class="tag">@T["最高含税金额"]：@SalesUi.Money(query.MaxGross)</span>}}
+</Summary></AdvancedFilters></fieldset></form>
+<BusinessSearchStatus Mode="@result.SearchMode"/>
+<ListDeleteActions Kind="@(orders?"order":"quotation")" Selection="selection" Changed="RefreshSelection" Deleted="Load" Actor="actor"/>
+<div class="table-wrap @(ShowSettlement?"order-settlement-list":"")"><table><thead><tr>@if(CanDelete){<th class="selection-cell"><ListSelectAll Checked="selection.All" Partial="@(selection.Count>0&&!selection.All)" Disabled="@(busy||selection.Busy||selection.Page.Count==0)" Changed="selection.ToggleAll"/></th>}<th>@T["单据编号"]</th><th>@T["业务标题"]</th><th>@T["客户"]</th><th>@T["日期"]</th><th>@T["状态"]</th>@if(!orders){<th>@T["修订版"]</th><th>@T["有效期"]</th>}@if(orders){<th>@T["交付进度"]</th>}
+@if(ShowSettlement){<th class="nowrap">@T["回款状态"]</th><th class="nowrap">@T["开票状态"]</th>}<th>@T["负责人"]</th>@if(actor?.Has(orders?"order.amount.read":"quotation.amount.read")==true){<th class="right">@T["含税总额 / CNY"]</th>}<th class="right">@T["操作"]</th></tr></thead><tbody>@foreach(var d in result.Items){<tr @key="d.Id">@if(CanDelete){<td class="selection-cell nowrap"><input class="list-checkbox" type="checkbox" aria-label="@T.Format("选择 {0}",d.Number)" checked="@selection.Contains(d.Id)" disabled="@(busy||selection.Busy)" @onchange="e=>selection.Toggle(d.Id,(bool)e.Value!)"/></td>}<td class="nowrap doc-number"><DocumentTypeBadge Kind="@DocumentKind" Compact="true"/> <a class="text-link mono" href="@DetailUrl(d.Id)">@d.Number</a></td><td class="text-cell primary-text-cell">@if(!string.IsNullOrWhiteSpace(d.DisplayTitle)){<a class="text-link" href="@DetailUrl(d.Id)">@(d.DisplayTitle)</a>}else{<span class="muted">—</span>}</td><td class="text-cell">@if(actor?.Has("customer.view")==true&&d.CustomerId!=Guid.Empty){<a class="text-link" href="customers/@d.CustomerId">@d.CustomerName</a>}else{@d.CustomerName}</td><td class="nowrap">@d.Date.ToString("yyyy-MM-dd")</td><td><span class="tag @(d.Status is "accepted" or "confirmed"?"green":"")">@T[SalesUi.State(d.Status)]</span>@if(!orders&&d.Status=="issued"&&d.ValidUntil<BusinessDate.Today){<span class="tag amber">@T["已过期"]</span>}</td>@if(!orders){<td class="nowrap">R@(d.Revision)</td><td class="nowrap">@d.ValidUntil?.ToString("yyyy-MM-dd")</td>}@if(orders){<td class="nowrap"><span class="tag @SalesUi.DeliveryTone(d.DeliveryStatus)">@T[SalesUi.DeliveryState(d.DeliveryStatus,d.ReceiptStatus)]</span><OrderDeliveryQuantities Value="d.DeliveryQuantities"/></td>}@if(ShowSettlement){
+ <td class="nowrap">@if(d.Settlement is {} r){
+  <a href="@SettlementUrl(d.Id)" class="tag @(r.Outstanding==0&&!r.SettlementReviewRequired?"green":r.Received>0?"amber":"")">@T[r.Balance.Status]</a>
+  @if(r.Outstanding>0){<small>@T["未收"] ¥@SalesUi.Money(r.Outstanding)</small>}
+ }else{<span class="muted">—</span>}</td>
+ <td class="nowrap">@if(d.Settlement is {} i){
+  <a href="@SettlementUrl(d.Id)" class="tag @(i.Remaining==0?"green":i.Invoiced>0?"amber":"")">@T[i.Invoices.Status]</a>
+  @if(i.Invoiced>0){<small>@T["已开票"] ¥@SalesUi.Money(i.Invoiced)</small>}
+ }else{<span class="muted">—</span>}</td>
+}
+<td class="nowrap">@d.OwnerName</td>@if(actor?.Has(orders?"order.amount.read":"quotation.amount.read")==true){<td class="right nowrap">@SalesUi.Money(d.Gross)</td>}<td class="right nowrap"><a href="@DetailUrl(d.Id)">@T["查看 →"]</a></td></tr>}</tbody></table></div>
+@if(!busy&&error is null&&result.Items.Count==0){<EmptyState Title='@(query.Search.Length>0||query.Status!="all"||(orders&&(query.DeliveryProgress!="all"||query.CollectionStatus!="all"||query.InvoiceStatus!="all"))||query.DateFrom.HasValue||query.DateTo.HasValue||query.MinGross.HasValue||query.MaxGross.HasValue?"没有符合筛选条件的单据":"暂无单据记录")'/>}
+<ListPager Total="result.Total" Page="result.Page" PageSize="result.PageSize" Busy="busy" PageChanged="Go" PageSizeChanged="Resize"/></section>
+</InternalTabs>
+@code{
+    protected override bool ListScrollReady=>!busy;
+    int AdvancedCount=>(query.DateFrom.HasValue?1:0)+(query.DateTo.HasValue?1:0)+(query.MinGross.HasValue?1:0)+(query.MaxGross.HasValue?1:0);
+    BulkSelection selection=new(); bool CanDelete=>actor is not null&&actor.Has((orders?"order":"quotation")+".view")&&DeleteKinds.CanRemove(actor,orders?"order":"quotation",true);
+
+    [SupplyParameterFromQuery(Name="customer")] public Guid? CustomerId {get;set;}
+    [SupplyParameterFromQuery(Name="view")] public Guid? ReturnView {get;set;}
+    [SupplyParameterFromQuery(Name="status")] public string? StatusFilter {get;set;}
+    [SupplyParameterFromQuery(Name="delivery")] public string? DeliveryFilter {get;set;}
+    bool ShowSettlement=>orders&&actor is {IsCustomer:false}&&actor.Has("order.amount.read");
+    string SettlementUrl(Guid id)=>DocumentNavigation.Link($"orders/{id}?section=settlement",ListOrigin(Navigation.ToBaseRelativePath(Navigation.Uri)));
+    string DetailUrl(Guid id)=>DocumentNavigation.Link($"{(orders?"orders":"quotations")}/{id}",ListOrigin(Navigation.ToBaseRelativePath(Navigation.Uri)));
+    string DocumentKind=>orders?"order":"quotation";
+    bool orders,busy;string title="报价单";Actor? actor;string? error;PageResult<SalesDocument> result=new([],0,1,20);
+    protected override async Task OnParametersSetAsync(){orders=Navigation.ToBaseRelativePath(Navigation.Uri).StartsWith("orders");title=WorkspaceTabs.Module(orders?"orders":"quotations").Title;try{actor=await Workspace.MeAsync();if(!RestoreList(actor,(orders?"orders":"quotations")+(CustomerId.HasValue?":customer:"+CustomerId:"")+DocumentNavigation.FilterScope(StatusFilter,DeliveryFilter),ReturnView)||ReturnView is null&&(StatusFilter is not null||DeliveryFilter is not null)){query=new(){Status=StatusFilter??"all",DeliveryProgress=DeliveryFilter??"all"};}query.CustomerId=CustomerId;await Load();}catch(RuleViolation ex){error=ex.Message;}}
+    async Task Load(){selection.Clear();busy=true;error=null;try{actor=await Workspace.MeAsync();result=await Sales.PageAsync(query,orders);query.Page=result.Page;}catch(RuleViolation ex){error=ex.Message;result=new([],0,1,query.PageSize);}finally{selection.SetPage(result.Items.Select(x=>new DeleteItem(x.Id,x.Version)));busy=false;}}
+    bool launchingContract;
+    async Task StartContractEntry()
+    {
+        if(launchingContract)return;
+        launchingContract=true;
+        error=null;
+        try
+        {
+            var id=await AgentLaunchDraft.CreateAsync(Agent,Drafts,T["请根据随消息上传的合同原件，帮我录入销售合同。"]);
+            Navigation.NavigateTo($"xiaoyi/{id}");
+        }
+        catch(RuleViolation ex){error=ex.Message;}
+        finally{launchingContract=false;}
+    }
+    Task Search(){query.Page=1;return Load();}Task Reset(){query=new(){CustomerId=CustomerId,Status=StatusFilter??"all",DeliveryProgress=DeliveryFilter??"all"};return Load();}Task Go(int p){query.Page=p;return Load();}Task Resize(int s){query.PageSize=s;return Search();}
+    void RefreshSelection()=>StateHasChanged();
+}

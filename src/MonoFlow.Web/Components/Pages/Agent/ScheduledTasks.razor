@@ -1,0 +1,98 @@
+@page "/scheduled-tasks"
+@attribute [Authorize]
+@using System.Text.Json
+@inject AgentScheduledTaskService Schedules
+@inject AgentService Xiaoyi
+@inject ILogger<ScheduledTasks> Logger
+@inject NavigationManager Nav
+@inject WorkspaceService Workspace
+@inject WorkspaceDrafts Drafts
+@inject WorkspaceListState ListState
+@implements IAsyncDisposable
+<WorkspacePageTitle/>
+<div class="heading"><div><h1>@T["自动化任务"]</h1><p>@T["交代一次，让小易按时处理"]</p></div><button class="button primary" @onclick="New" disabled="@busy">@T["新建任务"]</button></div>
+<Feedback Error="@error" Success="@success" Busy="busy"/>
+<nav class="automation-tabs" aria-label='@T["自动化任务"]'><a class="@(View!="runs"?"active":"")" href="scheduled-tasks?view=tasks">@T["任务"]</a><a class="@(View=="runs"?"active":"")" href="scheduled-tasks?view=runs">@T["执行记录"] @if(unreadCount>0){<span class="tag">@unreadCount</span>}</a></nav>
+<section class="automation-page">
+ <div class="automation-toolbar"><label>@T["搜索"]<input @bind="query.Search" placeholder='@T["搜索任务"]' @onkeydown="SearchKey"/></label><button class="button" @onclick="Search" disabled="@busy">@T["查询"]</button>
+ @if(View=="runs"){<label>@T["查看范围"]<select value="@(unread?"true":"false")" @onchange="ReadScope"><option value="true">@T["待查看"]</option><option value="false">@T["全部记录"]</option></select></label><div><span>@T["任务"] · @(selectedTaskName.Length>0?selectedTaskName:TaskOptions.FirstOrDefault(t=>t.Id==taskFilter).Name??T["全部任务"])</span><button type="button" class="button" @onclick="()=>choosingTask=!choosingTask">@T["选择任务"]</button>@if(taskFilter.HasValue){<button type="button" class="button" @onclick="ClearTask">@T["全部任务"]</button>}@if(choosingTask){<BusinessPicker LoadItems="FindTaskOptions" Selected="PickTask" SearchLabel="搜索任务" SearchPlaceholder="搜索任务"/>}</div>}
+ </div>
+ @if(View!="runs"){
+  <div class="automation-grid">@foreach(var task in tasks.Items){<article class="panel automation-tile" @key="task.Id"><header><label class="check"><input type="checkbox" role="switch" checked="@task.Enabled" disabled="@busy" aria-label='@T.Format("启用任务：{0}",task.Name)' @onchange="()=>Toggle(task)"/><span>@T[task.Enabled?"已启用":task.NextRunAt is null?"已完成":"已暂停"]</span></label><details class="conversation-menu"><summary aria-label='@T.Format("管理任务：{0}",task.Name)'>⋯</summary><div class="account-popup"><button @onclick="()=>RunNow(task)" disabled="@busy">@T["立即执行"]</button><button @onclick="()=>Edit(task)">@T["编辑"]</button>@if(task.NotificationPolicy=="all"||task.NotifyWeixinSuccess){<button @onclick="()=>ToggleWeixinSuccess(task)" disabled="@busy">@T[task.NotifyWeixinSuccess?"关闭微信正常结果通知":"订阅微信正常结果"]</button>}<a href="@($"scheduled-tasks?view=runs&task={task.Id}")">@T["执行记录"]</a><button @onclick="()=>deleteTask=task">@T["删除"]</button></div></details></header><button class="automation-name" @onclick="()=>Edit(task)">@task.Name</button><p class="automation-prompt">@task.Prompt</p><footer><span>@Describe(task)</span><small>@ScheduleZone(task)</small><small>@T["下次执行"]：@When(task.NextRunAt,ScheduleZone(task))</small><a href="@($"scheduled-tasks?view=runs&task={task.Id}")">@T["最近结果"]：@T[State(task.LastState)]</a></footer></article>}</div>
+  @if(!loadingList&&tasks.Total==0){<div class="panel automation-empty"><h2>@T["让小易按时帮你处理事务"]</h2><p>@T["写下事项和时间，也可以直接在小易对话中安排。"]</p><button class="button primary" @onclick="New">@T["新建任务"]</button></div>}
+ }else{
+  <div class="panel automation-records">@foreach(var r in records.Items){<article class="automation-run" @key="r.Id"><div><strong>@r.Name</strong><small>@When(r.ScheduledFor) · @T[r.Trigger=="scheduled"?"按计划执行":r.Trigger=="trial"?"试跑":"立即执行"] · @T.Format("按任务 v{0}",r.TaskVersion)</small><p>@T[r.Summary]</p></div><span class="tag">@T[State(r.State)]</span><div class="actions"><button class="button" @onclick="()=>Open(r)">@T[r.State=="awaiting_confirmation"?"查看并处理":"查看结果"]</button>@if(r.ReadAt is null){<button class="button" @onclick="()=>MarkRead(r)">@T["标为已读"]</button>}</div></article>}@if(!loadingList&&records.Total==0){<p class="automation-empty">@T[unread?"没有待查看的执行记录":"暂无执行记录"]</p>}</div>
+ }
+ <ListPager Total="@(View=="runs"?records.Total:tasks.Total)" Page="query.Page" PageSize="query.PageSize" Busy="@(busy||loadingList)" PageChanged="Page" PageSizeChanged="Resize"/>
+ <p class="muted">@T["由服务器按计划执行，关闭页面后仍有效。"]</p>
+</section>
+@if(draft is not null){<EditDrawer @ref="editor" Title='@(draft.Version==0?"新建自动化任务":"编辑自动化任务")' Busy="busy" Closed="CloseEditor" HasUnsavedChanges="()=>dirty"><ChildContent><Feedback Error="@error" Busy="busy"/>
+ <AgentScheduleEditor @key="draft.Id" Draft="draft" Busy="busy" Changed="Changed" TimingChanged="TimeChanged" Interpret="Interpret"/>
+ @if(candidate is not null){<section class="panel agent-proposal-card"><div class="panel-head"><h3>@T["小易整理的候选安排"]</h3></div><div class="panel-body"><AgentScheduleDetails Draft="candidate"/><p class="muted">@T["核对后应用；已手动设置的时间会保留。"]</p><div class="actions"><button class="button" @onclick="()=>ApplyCandidate(false)">@T[manualTime?"应用指令，保留我的时间":"应用安排"]</button>@if(manualTime){<button class="button" @onclick="()=>ApplyCandidate(true)">@T["同时采用小易的时间"]</button>}</div></div></section>}
+ @if(preview is not null){<section class="panel agent-proposal-card"><div class="panel-head"><h3>@T["核对安排"]</h3></div><div class="panel-body"><AgentScheduleDetails Draft="preview.Draft"/><AgentReviewControls ReviewKey="@preview.Hash" ReviewText='@T["我已核对任务、时间和处理方式"]' ConfirmText='@T["确认保存"]' ApprovalReady="true" Busy="busy" Confirmed="Save" Cancelled="()=>preview=null"/><button class="button" disabled="@busy" @onclick="Trial">@T["先试一次"]</button><small class="muted">@T["试跑会实际调用小易，业务变更遵循所选确认方式。"]</small></div></section>}
+ </ChildContent><Footer><button class="button" disabled="@busy" @onclick="()=>editor!.RequestClose()">@T["取消"]</button><button class="button primary" disabled="@busy" @onclick="Prepare">@T["核对安排"]</button></Footer></EditDrawer>}
+@if(deleteTask is not null){<DeleteConfirmation Title="删除自动化任务" Description="删除后停止后续计划，执行记录会保留。" Subject="@deleteTask.Name" Busy="busy" Error="@error" Confirmed="Delete" Cancelled="()=>deleteTask=null"/>}
+@if(selected is not null){<EditDrawer Title="执行记录" Closed="()=>selected=null"><ChildContent><h3>@selected.Name</h3><p><span class="tag">@T[State(selected.State)]</span> · @When(selected.ScheduledFor)</p><p>@T[selected.Summary]</p>@if(selectedView?.Turns.LastOrDefault() is AgentTurn last){@if(last.ContentRestricted){<p class="muted">@T[AgentTurn.RestrictedMessage]</p>}else{<div class="agent-answer">@((MarkupString)AgentAnswerMarkdown.Render(last.Answer))</div>@if(last.Error.Length>0){<p class="error">@last.Error</p>}@foreach(var proposal in selectedView.Proposals){<AgentProposalResult Proposal="proposal"/>}}}<details><summary>@T["本次执行指令"]</summary><p class="preserve-lines">@selected.Prompt</p><p class="preserve-lines">@selected.ContextSnapshot</p></details><p class="muted">@T["继续讨论只影响本次执行；调整未来安排请编辑任务。"]</p></ChildContent><Footer>@if(selected.ConversationId is Guid chat){<a class="button primary" href="xiaoyi/@chat">@T[selected.State=="awaiting_confirmation"?"打开对话确认":"继续讨论"]</a>}@if(selected.State=="awaiting_confirmation"){<button class="button" disabled="@busy" @onclick="Skip">@T["跳过本次待确认"]</button>}<button class="button" @onclick="()=>selected=null">@T["关闭"]</button></Footer></EditDrawer>}
+@code{
+ [SupplyParameterFromQuery(Name="source")]public Guid? SourceId{get;set;}[SupplyParameterFromQuery(Name="turn")]public Guid? SourceTurn{get;set;}Guid? openedSource;
+ [SupplyParameterFromQuery(Name="view")]public string? View{get;set;}[SupplyParameterFromQuery(Name="task")]public Guid? TaskId{get;set;}[SupplyParameterFromQuery(Name="run")]public Guid? RunId{get;set;}
+ public sealed class Preferences {public string View{get;set;}="tasks";public ListQuery Query{get;set;}=new();public bool Unread{get;set;}=true;public Guid? Task{get;set;}}
+ Preferences preferences=new();EditDrawer? editor;
+ protected override async Task OnInitializedAsync(){var actor=await Workspace.MeAsync();ListState.Bind(actor.CompanyId,actor.Id);Drafts.Bind(actor.CompanyId,actor.Id);preferences=ListState.Open<Preferences>("scheduled-tasks");query=preferences.Query;Drafts.Open("scheduled-tasks");draft=Drafts.Read<AgentScheduledTaskDraft>("scheduled-tasks");dirty=draft is not null;manualTime=dirty;}
+ ListQuery query=new();PageResult<AgentScheduledTask> tasks=new([],0,1,20);PageResult<AgentScheduledRun> records=new([],0,1,20);long unreadCount;
+ AgentScheduledTaskDraft? draft,candidate;AgentSchedulePreview? preview;AgentScheduledTask? deleteTask;AgentScheduledRun? selected;AgentConversationView? selectedView;
+ string? error,success;bool loadingList,choosingTask,busy,unread=true,dirty,manualTime;Guid? taskFilter;string? loadedView;Guid? loadedTask,openedRun;
+ CancellationTokenSource stop=new();Task? polling;
+ IEnumerable<(Guid Id,string Name)> TaskOptions=>tasks.Items.Select(t=>(t.Id,t.Name)).Concat(records.Items.Select(r=>(r.TaskId,r.Name))).DistinctBy(t=>t.Item1);
+ protected override async Task OnParametersSetAsync(){View??=preferences.View;if(SourceId.HasValue&&SourceTurn.HasValue&&openedSource!=SourceTurn){openedSource=SourceTurn;await Act(async()=>{var view=await Xiaoyi.GetAsync(SourceId.Value,new(Target:SourceTurn));var turn=view.Turns.SingleOrDefault(t=>t.Id==SourceTurn&&t.State=="ready"&&!t.ContentRestricted&&t.Input.Length>0)??throw new RuleViolation("该回复无法用于创建任务，请直接填写执行指令。");if(view.Conversation.Kind!="private")throw new RuleViolation("请从个人对话创建任务。");New();draft!.SourceConversationId=SourceId;draft.Prompt=turn.Input;draft.OriginalInput=turn.Input;Changed();});}if(loadedView!=View||loadedTask!=TaskId){query.Page=1;selectedTaskName="";choosingTask=false;taskFilter=TaskId;unread=!TaskId.HasValue;loadedView=View;loadedTask=TaskId;}await Load();if(RunId.HasValue&&openedRun!=RunId){openedRun=RunId;await Act(async()=>{await ReadResult(await Schedules.GetRunAsync(RunId.Value));});}}
+ protected override async Task OnAfterRenderAsync(bool first){if(first)polling=Poll();ListState.Save("scheduled-tasks",new Preferences{View=View??"tasks",Query=query,Unread=unread,Task=taskFilter});await base.OnAfterRenderAsync(first);}
+ async Task Poll(){try{using var timer=new PeriodicTimer(TimeSpan.FromSeconds(15));while(await timer.WaitForNextTickAsync(stop.Token))await InvokeAsync(async()=>{if(!busy&&!loadingList&&draft is null){await Load();StateHasChanged();}});}catch(OperationCanceledException){}}
+ async Task<PageResult<PickerItem>> FindTaskOptions(ListQuery q){var page=await Schedules.OptionsAsync(q);return new(page.Items.Select(t=>new PickerItem(t.Id,"",t.Name)).ToArray(),page.Total,page.Page,page.PageSize);}
+ string selectedTaskName="";
+ async Task PickTask(PickerItem item){taskFilter=item.Id;selectedTaskName=item.Name;choosingTask=false;await Search();}
+ async Task ClearTask(){taskFilter=null;selectedTaskName="";await Search();}
+ int listRequest;
+ async Task Load()
+ {
+  var request=++listRequest;var view=View;loadingList=true;
+  var snapshot=new ListQuery{Search=query.Search,Page=query.Page,PageSize=query.PageSize};
+  try
+  {
+   if(view=="runs"){var page=await Schedules.RunsAsync(snapshot,taskFilter,unread);if(request!=listRequest||View!=view)return;records=page;query.Page=page.Page;}
+   else{var page=await Schedules.PageAsync(snapshot);if(request!=listRequest||View!=view)return;tasks=page;query.Page=page.Page;}
+   StateHasChanged();
+   var count=(await Schedules.RunsAsync(new(){PageSize=1})).Total;
+   if(request==listRequest)unreadCount=count;
+  }
+  catch(RuleViolation e){if(request==listRequest)error=e.Message;}
+  finally{if(request==listRequest)loadingList=false;}
+ }
+ async Task Act(Func<Task> action){if(busy)return;busy=true;error=success=null;try{await action();await Load();}catch(RuleViolation e){error=e.Message;}catch(OperationCanceledException){error="处理已取消，请重试。";}catch(NavigationException){throw;}catch(Exception e){Logger.LogWarning("Automation operation failed: {Type}",e.GetType().Name);error="操作未完成，请刷新后重试。";}finally{busy=false;}}
+ void New(){draft=new();preview=null;candidate=null;dirty=false;manualTime=false;error=null;}
+ void Edit(AgentScheduledTask t){draft=new(){Id=t.Id,Version=t.Version,Name=t.Name,Prompt=t.Prompt,OriginalInput=t.OriginalInput,Schedule=JsonSerializer.Deserialize<AgentSchedule>(t.ScheduleJson)!,Enabled=t.Enabled,ConfirmationMode=t.ConfirmationMode,NotificationPolicy=t.NotificationPolicy,SourceConversationId=t.SourceConversationId,ContextSnapshot=t.ContextSnapshot};manualTime=true;preview=null;candidate=null;dirty=false;error=null;}
+ void Changed(){dirty=true;preview=null;candidate=null;Drafts.Track("scheduled-tasks",draft!,true);}
+ void TimeChanged(){manualTime=true;Changed();}
+ void CloseEditor(){Drafts.Clear("scheduled-tasks");draft=null;preview=null;candidate=null;dirty=false;error=null;}
+ Task Interpret()=>Act(async()=>{candidate=await Schedules.InterpretAsync(draft!.Prompt,stop.Token);});
+ void ApplyCandidate(bool replaceTime){var original=draft!;draft=candidate! with{Id=original.Id,Version=original.Version,Schedule=manualTime&&!replaceTime?original.Schedule:candidate!.Schedule,SourceConversationId=original.SourceConversationId};candidate=null;preview=null;dirty=true;Drafts.Track("scheduled-tasks",draft,true);}
+ Task Prepare()=>Act(async()=>{preview=await Schedules.PrepareAsync(draft!);});
+ Task Save()=>Act(async()=>{await Schedules.SaveAsync(draft!,preview!.Hash);CloseEditor();success="自动化任务已保存。";});
+ Task Trial()=>Act(async()=>{await Schedules.TrialAsync(draft!);CloseEditor();success="试跑已排队。";Nav.NavigateTo("scheduled-tasks?view=runs");});
+ Task Toggle(AgentScheduledTask t)=>Act(()=>Schedules.SetEnabledAsync(t.Id,t.Version,!t.Enabled));
+ Task ToggleWeixinSuccess(AgentScheduledTask t)=>Act(()=>Schedules.SetWeixinSuccessAsync(t.Id,!t.NotifyWeixinSuccess));
+ Task RunNow(AgentScheduledTask t)=>Act(async()=>{await Schedules.RunNowAsync(t.Id,Guid.NewGuid());success="执行已排队。";});
+ Task Delete()=>Act(async()=>{await Schedules.DeleteAsync(deleteTask!.Id,deleteTask.Version);deleteTask=null;});
+ Task MarkRead(AgentScheduledRun r)=>Act(()=>Schedules.MarkReadAsync(r.Id));
+ Task Open(AgentScheduledRun r)=>Act(()=>ReadResult(r));
+ async Task ReadResult(AgentScheduledRun r){selected=r;selectedView=null;if(r.ConversationId is Guid chat)selectedView=await Xiaoyi.GetAsync(chat,new(Limit:20));await Schedules.MarkReadAsync(r.Id);}
+ Task Skip()=>Act(async()=>{await Schedules.SkipAsync(selected!.Id);selected=null;});
+ // A bool bound to a native select renders as a boolean attribute, so the option never matches and the filter shows up blank.
+ async Task ReadScope(ChangeEventArgs e){unread=e.Value?.ToString()!="false";await Search();}
+ Task Search(){query.Page=1;return Load();}Task Page(int page){query.Page=page;return Load();}Task Resize(int size){query.PageSize=size;return Search();}
+ Task SearchKey(KeyboardEventArgs e)=>e.Key=="Enter"?Search():Task.CompletedTask;
+ static string ScheduleZone(AgentScheduledTask t)=>JsonSerializer.Deserialize<AgentSchedule>(t.ScheduleJson)!.TimeZone;
+ string Describe(AgentScheduledTask t)=>AgentScheduleCalculator.Describe(JsonSerializer.Deserialize<AgentSchedule>(t.ScheduleJson)!,T.Language=="en-US");
+ static string When(DateTime? d,string zone="Asia/Shanghai")=>d.HasValue?TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(d.Value,DateTimeKind.Utc),TimeZoneInfo.FindSystemTimeZoneById(zone)).ToString("yyyy-MM-dd HH:mm"):"—";
+ static string State(string state)=>state switch{"queued"=>"排队中","running"=>"执行中","succeeded"=>"已完成","awaiting_confirmation"=>"待确认","failed"=>"未完成","cancelled"=>"已取消","missed"=>"已错过","skipped"=>"已跳过",_=>"尚未执行"};
+ public async ValueTask DisposeAsync(){stop.Cancel();if(polling is not null)await polling;stop.Dispose();base.Dispose();}
+}

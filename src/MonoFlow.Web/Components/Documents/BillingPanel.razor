@@ -1,0 +1,16 @@
+@* The amount permission used to gate a whole tab. With the tab gone the fold carries that gate itself, so a reader without it never sees the buyer's tax number or our account. *@
+@if(Actor is { } a&&a.Can(Kind+".amount.read",Access??new ResourceAccess(a.CompanyId,a.Id))){<FoldPanel Title="@T["客户开票信息"]" Facts="@Facts" Open="@(Editable&&!Historical)" ChildContent="Body"/>}
+@code{
+ [Parameter,EditorRequired]public Actor? Actor{get;set;}
+ [Parameter,EditorRequired]public string Kind{get;set;}="";
+ [Parameter]public ResourceAccess? Access{get;set;}
+ [Parameter]public BillingSnapshot? Value{get;set;}
+ [Parameter]public EventCallback<BillingSnapshot?> ValueChanged{get;set;}
+ [Parameter]public bool Editable{get;set;}
+ [Parameter]public bool Historical{get;set;}
+ [Parameter]public string? CustomerName{get;set;}
+ [Parameter]public RenderFragment? Extra{get;set;}
+ // The invoice name is the customer's own name in almost every case, and the page header already shows it; only a differing name is worth a summary slot.
+ string Facts=>Value is { } v?string.Join(" · ",new[]{v.TaxNo,v.Bank,v.Account.Length>4?"····"+v.Account[^4..]:v.Account,v.Name!=CustomerName?v.Name:null}.Where(s=>!string.IsNullOrWhiteSpace(s))):(Editable?T["点击填写开票资料"]:T["未保存开票资料"]);
+ RenderFragment Body=>@<div class="panel-body"><BillingEditor @bind-Value="Value" Editable="Editable"/>@Extra<p class="muted">@T["开票资料随单据版本保存；客户资料之后的修改不会改写这里的快照。"]</p></div>;
+}

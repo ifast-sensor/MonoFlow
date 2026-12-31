@@ -1,0 +1,73 @@
+@inherits WorkspaceListComponentBase<KnowledgeLibraryQuery>
+@page "/knowledge"
+@attribute [Authorize]
+@inject KnowledgeService Service
+@inject WorkspaceService Workspace
+@inject NavigationManager Navigation
+<WorkspacePageTitle/>
+<div class="heading"><div><h1>@T[ProductId.HasValue?"产品资料检索":WorkspaceTabs.Module("knowledge").Title]</h1><p>@T["说明书、规格书与通用操作资料"] @if(ProductId.HasValue){<a class="document-source" href="products/@ProductId/documents">@T["返回产品资料 →"]</a>}</p></div>@if(actor?.Has("knowledge.write")==true){<a class="button primary" href="knowledge/new">@T["上传资料"]</a>}</div>
+
+<Feedback Error="@error" Busy="busy"/>
+@if(ready)
+{
+ <section class="panel">
+  <form @onsubmit="Search" @onsubmit:preventDefault><fieldset class="filters list-filters" disabled="@busy">
+   <label>@T["搜索范围"]<select aria-label='@T["搜索范围"]' @bind="query.Mode" @bind:after="ModeChanged"><option value="metadata">@T["标题 / 文件名"]</option><option value="content">@T["正文内容"]</option></select></label>
+   <label class="filter-search">@T["搜索"]<input aria-label='@T["搜索资料库"]' @bind="query.Search" @bind:event="oninput" maxlength="100" placeholder='@T[ContentMode?"输入问题或关键词":"资料标题或文件名"]'/></label>
+
+   <button class="button primary">@T["查询"]</button><button class="button" type="button" @onclick="Reset">@T["重置"]</button><button class="button" type="button" @onclick="Load">@T["刷新"]</button>
+  @if(!ContentMode){<AdvancedFilters ActiveCount="@((query.Scope!="all"?1:0)+(query.Status!="all"?1:0))"><ChildContent><label>@T["适用范围"]<select aria-label='@T["资料适用范围"]' @bind="query.Scope"><option value="all">@T["全部"]</option><option value="products">@T["关联型号"]</option><option value="general">@T["通用资料"]</option><option value="unassigned">@T["待归类"]</option></select></label>
+   <label>@T["处理状态"]<select aria-label='@T["资料处理状态"]' @bind="query.Status"><option value="all">@T["全部状态"]</option><option value="processing">@T["处理中"]</option><option value="ready">@T["可以搜索"]</option><option value="attention">@T["待处理问题"]</option></select></label>
+   </ChildContent><Summary>@if(query.Scope!="all"){<span class="tag">@T["适用范围"]：@T[query.Scope=="products"?"关联型号":query.Scope=="general"?"通用资料":"待归类"]</span>}@if(query.Status!="all"){<span class="tag">@T["处理状态"]：@T[query.Status=="processing"?"处理中":query.Status=="ready"?"可以搜索":"待处理问题"]</span>}</Summary></AdvancedFilters>}</fieldset></form>
+  @if(ContentMode){
+   @if(model is not null){<p class="search-summary">@T["范围：所选型号及通用资料"] · @model.Code · @model.Name <a href="knowledge?mode=content">@T["取消型号限定"]</a></p>}
+   @if(query.Searched){<p class="search-summary"><span class="tag">@T[mode]</span> · @T["最多显示 10 个相关片段"]</p>
+    @if(!busy&&error is null&&hits.Count==0){<EmptyState Title="未找到可引用资料，请调整关键词或检查资料适用范围。"/>}
+    @foreach(var hit in hits){<article class="knowledge-hit"><h2><a href="knowledge/@hit.DocumentId">@hit.Title · @($"V{hit.Revision}")</a></h2><small>@hit.Filename · @hit.Location</small><pre>@hit.Body</pre><a href="knowledge/citations/@hit.Id">@T["核对来源"] →</a></article>}
+   }else{<EmptyState Title="输入问题或关键词，搜索资料正文。"/>}
+  }else{
+  <ListDeleteActions Kind="knowledge" Actor="actor" Selection="selection" Changed="RefreshSelection" Deleted="Load" ReasonLabel="移除原因"/>
+  <div class="table-wrap"><table><thead><tr>@if(CanRemove){<th class="selection-cell"><ListSelectAll Checked="selection.All" Partial="@(selection.Count>0&&!selection.All)" Disabled="@(busy||selection.Busy||selection.Page.Count==0)" Changed="selection.ToggleAll"/></th>}<th>@T["资料标题"]</th><th>@T["适用范围"]</th><th>@T["所有者"]</th><th>@T["可见性"]</th><th>@T["版本与处理状态"]</th><th>@T["更新时间"]</th></tr></thead><tbody>
+   @foreach(var d in result.Items){<tr>@if(CanRemove){<td class="selection-cell text-cell"><input class="list-checkbox" type="checkbox" aria-label="@T.Format("选择 {0}",d.Title)" checked="@selection.Contains(d.Id)" disabled="@(busy||selection.Busy)" @onchange="e=>selection.Toggle(d.Id,(bool)e.Value!)"/></td>}<td class="text-cell primary-text-cell"><a href="knowledge/@d.Id">@d.Title</a><small>@d.Filename</small></td><td class="nowrap">@T[d.ScopeKind=="general"?"通用资料":d.ScopeKind=="products"?"关联型号":"待归类"]</td><td class="nowrap">@d.OwnerName</td><td class="nowrap">@T[KnowledgeUi.Visibility(d.Visibility)]</td><td><KnowledgeDocumentStatus Document="d"/></td><td class="nowrap">@d.UpdatedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm")</td></tr>}
+  </tbody></table></div>
+  @if(!busy&&string.IsNullOrEmpty(error)&&result.Items.Count==0){<EmptyState Title="没有可见的知识资料"/>}
+  <ListPager Total="result.Total" Page="result.Page" PageSize="result.PageSize" Busy="busy" PageChanged="Page" PageSizeChanged="Size"/>
+  }
+ </section>
+}
+
+@code
+{
+ [SupplyParameterFromQuery(Name="mode")]public string? Mode{get;set;}
+ [SupplyParameterFromQuery(Name="product")]public Guid? ProductId{get;set;}
+ Actor? actor;Product? model;string? error;string mode="仅关键词检索";bool busy,ready,disposed,preserveSelection;string? loadedRoute;CancellationTokenSource polling=new();PageResult<KnowledgeDocument> result=new([],0,1,20);IReadOnlyList<KnowledgeChunk> hits=[];
+ BulkSelection selection=new();
+ // Removal follows the detail page: knowledge.remove plus the owner-only maintenance rule, so the toolbar and the
+ // checkbox column appear under the same conditions and never offer a batch that can only fail.
+ bool CanRemove=>actor?.Has("knowledge.view")==true&&actor.Has("knowledge.write")&&actor.Has("knowledge.remove");
+ void RefreshSelection()=>StateHasChanged();
+ static DeleteItem[] PageItems(PageResult<KnowledgeDocument> page)=>page.Items.Select(x=>new DeleteItem(x.Id,x.Version)).ToArray();
+ bool ContentMode=>query.Mode=="content";
+ protected override void OnInitialized(){_=Poll(polling.Token);}
+ protected override async Task OnParametersSetAsync()
+ {
+  var route=Navigation.Uri;if(loadedRoute==route)return;loadedRoute=route;
+  try{actor=await Workspace.MeAsync();actor.Require("knowledge.view");RestoreList(actor,"knowledge:"+ProductId);if(Mode=="content")query.Mode="content";model=ProductId.HasValue?await Workspace.ProductAsync(ProductId.Value):null;await Load();}catch(RuleViolation ex){error=ex.Message;ready=false;}
+ }
+ async Task Load()
+ {
+  if(busy)return;busy=true;error=null;
+  try{
+   if(ContentMode){hits=[];if(query.Searched){var found=await Service.SearchResultAsync(query.Search,ProductId,polling.Token);hits=found.Items;mode=found.Mode switch{"hybrid"=>"混合检索","hybrid_partial"=>"混合检索 · 部分资料待向量化",_=>"仅关键词检索"};}}
+   else{result=await Service.PageAsync(query);if(query.Page>1&&result.Items.Count==0){query.Page=1;result=await Service.PageAsync(query);}var page=PageItems(result);if(preserveSelection)selection.RetainPage(page);else selection.SetPage(page);}
+   if(ContentMode)selection.Clear();
+   ready=true;
+  }catch(RuleViolation ex){error=ex.Message;ready=true;hits=[];result=new([],0,1,20);selection.Clear();}catch(OperationCanceledException)when(polling.IsCancellationRequested){}finally{busy=false;}
+ }
+ async Task Search(){query.Page=1;query.Searched=true;await Load();}
+ async Task ModeChanged(){query.Searched=false;query.Page=1;hits=[];await Load();}
+ async Task Reset(){var selected=query.Mode;query=new(){Mode=selected};await Load();}
+ async Task Page(int p){query.Page=p;await Load();}async Task Size(int n){query.PageSize=n;query.Page=1;await Load();}
+ async Task Poll(CancellationToken token){using var timer=new PeriodicTimer(TimeSpan.FromSeconds(5));try{while(await timer.WaitForNextTickAsync(token))await InvokeAsync(async()=>{if(disposed||busy||!ready||ContentMode||!result.Items.Any(KnowledgeUi.Processing))return;try{preserveSelection=true;await Load();}catch(Exception){error=T["自动刷新暂时不可用，请手动刷新。"];}finally{preserveSelection=false;}StateHasChanged();});}catch(OperationCanceledException)when(token.IsCancellationRequested){}}
+ public override void Dispose(){disposed=true;polling.Cancel();polling.Dispose();base.Dispose();}
+}

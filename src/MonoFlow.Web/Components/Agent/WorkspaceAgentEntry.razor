@@ -1,0 +1,27 @@
+@inject AgentService Agent
+@inject WorkspaceDrafts Drafts
+@inject NavigationManager Navigation
+<section class="panel workspace-agent">
+ <div class="workspace-agent-main">
+  <div class="workspace-agent-title"><Icon Name="xiaoyi"/><div><h2>@T["这件事，交给小易"]</h2><p>@T["说出需求，小易帮你查资料、准备单据、跟进业务。"]</p></div></div>
+  <div class="workspace-agent-input"><textarea rows="2" aria-label='@T["告诉小易当前任务"]' maxlength="4000" @bind="task" @bind:event="oninput" placeholder='@T["例如：根据这份客户询价，帮我准备一份报价。"]'></textarea><button class="button primary" disabled="@(launching||string.IsNullOrWhiteSpace(task))" @onclick="()=>Launch(task)">@T["交给小易"] <span aria-hidden="true">↗</span></button></div>
+  <div class="workspace-agent-scenarios">
+   @if(Actor.Has("product.view")||Actor.Has("knowledge.view")){<button disabled="@launching" @onclick='()=>Launch(T["我想查产品资料，请帮我核对型号、参数和相关资料。"])'>@T["查产品资料"]</button>}
+   @if(Actor.Has("quotation.write")){<button disabled="@launching" @onclick='()=>Launch(T["帮我准备一份报价，先一起核对客户、型号、数量和价格。"])'>@T["准备报价"]</button>}
+   @if(Actor.Has("order.view")){<button disabled="@launching" @onclick='()=>Launch(T["帮我跟进订单，核对当前状态和接下来需要处理的事项。"])'>@T["跟进订单"]</button>}
+  </div>
+  <p class="workspace-agent-note">@T["小易先整理方案和单据，核对确认后保存。"]</p>
+  @if(error is not null){<p role="alert" class="error">@T[error]</p>}
+ </div>
+ @if(!Compact||recent.Count>0){<details class="workspace-agent-recent" open="@(!Compact)"><summary class="workspace-agent-recent-head"><h3>@T["最近会话"]</h3><a class="text-link" href="xiaoyi">@T["全部会话 →"]</a></summary>
+  @foreach(var c in recent){<a class="workspace-recent-item" href="xiaoyi/@c.Id"><strong>@(c.TitleSource=="default"?T["新会话"]:c.Title)</strong>@if(c.Preview.Length>0){<span>@ConversationText.Compact(c.Preview,100)</span>}<small>@c.LastActivityAt.ToLocalTime().ToString("MM-dd HH:mm")</small></a>}
+  @if(recent.Count==0){<p class="muted">@T["从一个任务开始，最近会话会显示在这里。"]</p>}
+ </details>}
+</section>
+@code{
+ [Parameter]public bool Compact{get;set;}
+ [Parameter,EditorRequired]public Actor Actor{get;set;}=null!;
+ string task="";bool launching;string? error;IReadOnlyList<AgentConversation> recent=[];(Guid,Guid)? loaded;
+ protected override async Task OnParametersSetAsync(){if(loaded==(Actor.CompanyId,Actor.Id))return;loaded=(Actor.CompanyId,Actor.Id);Drafts.Bind(Actor.CompanyId,Actor.Id);try{recent=await Agent.ListAsync(limit:3,personalOnly:true);}catch(RuleViolation ex){error=ex.Message;}}
+ async Task Launch(string text){if(launching||string.IsNullOrWhiteSpace(text))return;launching=true;error=null;try{var id=await AgentLaunchDraft.CreateAsync(Agent,Drafts,text);Navigation.NavigateTo("xiaoyi/"+id);}catch(RuleViolation ex){error=ex.Message;}finally{launching=false;}}
+}

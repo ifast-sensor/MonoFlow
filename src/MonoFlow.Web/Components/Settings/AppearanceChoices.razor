@@ -1,0 +1,23 @@
+@inject IJSRuntime JS
+<div class="account-preference" role="group" aria-label='@T["外观"]'><span>@T["外观"]</span>
+    <div class="preference-options">
+        <button type="button" aria-label='@T["跟随系统"]' title='@T["跟随系统"]' aria-pressed='@(preference=="system"?"true":"false")' @onclick='()=>Choose("system")'>@T["自动"]</button>
+        <button type="button" aria-pressed='@(preference=="light"?"true":"false")' @onclick='()=>Choose("light")'><span aria-hidden="true">☀</span> @T["白天"]</button>
+        <button type="button" aria-pressed='@(preference=="dark"?"true":"false")' @onclick='()=>Choose("dark")'><span aria-hidden="true">☾</span> @T["夜晚"]</button>
+    </div>
+</div>
+@code {
+    [Parameter] public string Account {get;set;}="anonymous";
+    string preference="system";
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if(!firstRender)return;
+        preference=await JS.InvokeAsync<string>("monoAppearance.bind",Account);
+        StateHasChanged();
+    }
+    async Task Choose(string value)
+    {
+        await JS.InvokeVoidAsync("monoAppearance.choose",Account,value);
+        preference=value;
+    }
+}

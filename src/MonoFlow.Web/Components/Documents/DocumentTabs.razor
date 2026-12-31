@@ -1,0 +1,14 @@
+@if(Items.Count > 1 || Items.Count > 0 && Tools is not null){<div class="document-navigation">
+    @if(Items.Count > 1){<InternalTabBar Items="Items" Selected="@Active" Kind="@DocumentTypeUi.Kind(Active.Split('-')[0])" SelectedChanged="SelectedChanged" Busy="Busy"/>}
+    @if(Tools is not null){<div class="document-tools">@Tools</div>}
+</div>}
+<CascadingValue Value="this">@ChildContent</CascadingValue>
+@code {
+    [Parameter] public IReadOnlyList<InternalTab> Items { get; set; } = [];
+    [Parameter] public string Selected { get; set; } = "";
+    [Parameter] public EventCallback<string> SelectedChanged { get; set; }
+    [Parameter] public bool Busy { get; set; }
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+    [Parameter] public RenderFragment? Tools { get; set; }
+    public string Active => Items.Any(t => t.Path == Selected) ? Selected : Items.FirstOrDefault()?.Path ?? "";
+}

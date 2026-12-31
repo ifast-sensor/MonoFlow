@@ -1,0 +1,3 @@
+@if(Actions.Count==0){<EmptyState Title="当前阶段没有可办理的操作" Description="请返回单据查看当前阶段，或联系管理员核对办理权限和流程配置。"/>}
+@if(Actions.Count>1){<label>@T["办理操作"]<select value="@Key" @onchange="Changed" required><option value="">@T["请选择"]</option>@foreach(var action in Actions){<option value="@action.Key">@action.Label · @action.ToLabel</option>}</select></label>}
+@code{[Parameter]public IReadOnlyList<DocumentFlowAvailableAction> Actions{get;set;}=[];[Parameter]public string Key{get;set;}="";[Parameter]public EventCallback<string> KeyChanged{get;set;}Task Changed(ChangeEventArgs e)=>KeyChanged.InvokeAsync(e.Value?.ToString()??"");}

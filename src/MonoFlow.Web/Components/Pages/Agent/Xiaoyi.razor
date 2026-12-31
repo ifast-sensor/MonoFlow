@@ -1,0 +1,601 @@
+@page "/xiaoyi"
+@page "/xiaoyi/{Id:guid}"
+@attribute [Authorize]
+@implements IDisposable
+@using System.Text
+@using Microsoft.Extensions.Logging
+@inject AgentService Agent
+@inject AgentRunService Runs
+@inject CircuitUser CurrentUser
+@inject NavigationManager Navigation
+@inject WorkspaceDrafts Drafts
+@inject ConversationOutbox Outbox
+@inject CircuitConnectionState Connection
+@inject Microsoft.JSInterop.IJSRuntime JS
+@inject ILogger<Xiaoyi> Logger
+<WorkspacePageTitle/>
+<div class="heading"><div><h1>@T["小易"]</h1><p>@T["查资料、理清业务，核对后再保存单据。"]</p></div><div class="actions"><div class="phone-link-compact"><PageLinkQr Label='@(Id.HasValue?"手机继续":"手机打开小易")' TargetPath="@(Id.HasValue?$"/xiaoyi/{Id.Value}":"/xiaoyi")"/></div><a class="button" href="xiaoyi/help">@T["使用帮助"]</a></div></div>
+<Feedback Error="@error" Success="@success" Busy="busy"/>
+@if(refreshFailures>=3){<p class="muted" role="status">@T["进度暂时无法更新，正在自动重试；无需重新发送消息。"]</p>}
+@if(availability is not null && !availability.Ready){
+<section class="panel agent-setup"><div class="panel-body"><h2>@T[(availability.ModelEnabled?"当前模型不支持工具调用":"小易还未启用模型")]</h2><p>@T[(availability.ModelEnabled?"请管理员测试并启用支持工具调用的模型，再使用智能问答和建单。":"启用模型后可查询业务、准备单据；使用帮助、历史对话和群聊仍可使用。")]</p><div class="actions"><a class="button" href="xiaoyi/help">@T["查看使用帮助"]</a>@if(availability.CanConfigureModel){<a class="button primary" href="agent/models">@T["配置模型"]</a>}else{<span class="muted">@T["请联系管理员配置模型。"]</span>}</div></div></section>
+}
+@if(allowed){
+@if(Id is not null){<button type="button" class="button conversation-list-toggle" aria-expanded='@(conversationListOpen?"true":"false")' @onclick="()=>conversationListOpen=!conversationListOpen">@T["会话"] <span aria-hidden="true">⌄</span></button>}
+<div class="agent-layout"><aside class="panel conversation-list @(conversationListOpen||Id is null?"is-open":"")">
+ <div class="panel-head conversation-list-heading">
+  <h2>@T["会话"]</h2>
+  <div class="conversation-create">
+   <button class="conversation-create-button" type="button" disabled="@busy" @onclick="New" title='@T["新建会话"]' aria-label='@T["新建会话"]'><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-6M14 4l6 6M11 13l-1 4 4-1 8-8-3-3z"/></svg></button>
+   <button class="conversation-create-button" type="button" disabled="@busy" @onclick="()=>CreateConversation(true)" title='@T["新建临时会话"]' aria-label='@T["新建临时会话"]'><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke-dasharray="4 3"/><path d="M12 7v5l3 2"/></svg></button>
+   <a class="conversation-create-button" href="xiaoyi/groups/new" title='@T["新群聊"]' aria-label='@T["新群聊"]'><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 20v-2a6 6 0 0 1 12 0v2M16 5a3 3 0 0 1 0 6M17 14h6M20 11v6"/></svg></a>
+  </div>
+ </div>
+ <div class="conversation-filters"><button class="@(showArchived?"":"selected")" @onclick="()=>Filter(false)">@T["最近会话"]</button><button class="@(showArchived?"selected":"")" @onclick="()=>Filter(true)">@T["已归档"]</button></div><div class="panel-body">
+@foreach(var c in conversations){<div @key="c.Id" class="conversation-row @(c.Id==Id?"selected":"")"><a class="conversation" href="xiaoyi/@c.Id"><span class="conversation-title">@if(c.TemporaryChat){<small>@T["临时"]</small>}<strong title="@ConversationTitle(c)">@ConversationTitle(c)</strong>@if(Runs.IsRunning(c.Id)){<span class="conversation-running" role="status" aria-label='@T["处理中"]' title='@T["处理中"]'><BusySpinner/></span>}</span>@if(c.Preview.Length>0){<span class="conversation-preview">@ConversationText.Compact(c.Preview,100)</span>}<small><time datetime='@ConversationTimeDisplay.Utc(c.LastActivityAt).ToString("O")' title='@ConversationTimeDisplay.Local(c.LastActivityAt).ToString("yyyy-MM-dd HH:mm:ss")'>@ConversationTimeDisplay.Relative(c.LastActivityAt,DateTime.UtcNow,T,false)</time></small></a>@if(c.Kind=="private"){<details class="conversation-menu"><summary aria-label='@T.Format("管理会话：{0}",ConversationTitle(c))'>⋯</summary><div class="account-popup"><button disabled="@busy" @onclick="()=>BeginRename(c)">@T["重命名"]</button>@if(c.Archived){<button disabled="@busy" @onclick="()=>Restore(c.Id)">@T["恢复会话"]</button>}else{<button disabled="@(busy||Runs.IsRunning(c.Id)||c.Id==Id&&view?.Turns.Any(t=>t.State=="running")==true)" @onclick="()=>Archive(c.Id)">@T["归档会话"]</button>}<button class="delete-conversation" disabled="@(busy||Runs.IsRunning(c.Id)||c.Id==Id&&view?.Turns.Any(t=>t.State=="running")==true)" @onclick="()=>BeginDelete(c)">@T["删除会话"]</button></div></details>}else{<details class="conversation-menu"><summary aria-label='@T.Format("管理会话：{0}",ConversationTitle(c))'>⋯</summary><div class="account-popup"><ConversationGroupActions Conversation="c" ViewerId="viewerId" Busy="@(busy||GroupProcessing(c.Id))" ClearHistory="BeginClearHistory" Selected="BeginDelete"/></div></details>}</div>}
+@if(loadingConversations&&conversations.Count==0){<div role="status"><BusySpinner/></div>}
+@if(hasMoreConversations){<button class="button" type="button" disabled="@(loadingMoreConversations||loadingConversations)" @onclick="LoadMoreConversations">@if(loadingMoreConversations){<BusySpinner/>}@T[loadingMoreConversations?"正在加载…":"加载更多"]</button>}
+@if(conversations.Count==0&&!loadingConversations){<p class="muted">@T[showArchived?"没有已归档的个人会话":"新建对话，告诉小易你想做什么。"]</p>}
+<a class="button" href="xiaoyi/collaboration">@T["记忆与协作设置"] @(invitationCount>0?$"（{invitationCount}）":"")</a></div><div class="conversation-phone-link"><PageLinkQr Inline="true" Label='@(Id.HasValue?"手机继续":"手机打开小易")' Description='@(Id.HasValue?"扫码继续当前会话":"微信扫码，在手机打开")' TargetPath="@(Id.HasValue?$"/xiaoyi/{Id.Value}":"/xiaoyi")"/></div></aside><section class="agent-main" id="@chatDropId" aria-busy="@(OpeningConversation?"true":"false")">
+@if(OpeningConversation){<div class="conversation-loading" role="status" aria-label='@T["正在加载会话"]'><BusySpinner/></div>}
+else if(view is null&&Id.HasValue){<div class="conversation-loading"><button class="button" type="button" @onclick="Refresh">@T["重新加载会话"]</button></div>}
+else if(view is null){<div class="panel"><div class="panel-body"><h2>@T["有什么可以帮你？"]</h2><p>@T["让小易查询资料、整理报价或修改单据草稿，可选择每次询问或自动处理（必要时询问）。"]</p><div class="actions"><a class="button" href="xiaoyi/help?topic=overview">@T["业务如何开始"]</a><a class="button" href="xiaoyi/help?topic=collaboration">@T["怎样与同事协作"]</a><a class="button" href="xiaoyi/help?topic=access">@T["为什么看不到数据"]</a></div><p class="muted">@T["直接发送即可。群聊中，小易按需回应，也可通过 @ 选择小易提问。"]</p></div></div>}
+else{
+<div class="conversation-heading">
+ <div><h2>@ConversationTitle(view.Conversation)</h2>@if(view.Conversation.TemporaryChat){<span class="muted">@T["临时会话 · 保留聊天记录，不使用或学习记忆，不参与跨会话回忆。"]</span>}<span class="muted">@(IsGroup?T.Format("{0} 人",view.Members.Count):T["仅本人可见"])</span></div>
+ <details class="conversation-menu conversation-heading-menu" @key="view.Conversation.Id">
+  <summary aria-label='@T.Format("管理会话：{0}",ConversationTitle(view.Conversation))' title='@T["会话"]'>⋯</summary>
+  <div class="account-popup">
+   @if(IsGroup){<ConversationGroupActions Conversation="view.Conversation" ViewerId="view.ViewerId" Busy="@(busy||GroupProcessing(view.Conversation.Id))" ClearHistory="BeginClearHistory" Selected="BeginDelete"/>}
+   else{<button disabled="@busy" @onclick="()=>BeginRename(view.Conversation)">@T["重命名"]</button>}
+   <a href="xiaoyi/@Id/files">@T["会话附件"]</a>
+   <button disabled="@busy" @onclick="Refresh">@T["刷新对话"]</button>
+   @if(!IsGroup){
+    <hr/>
+    @if(IsArchived){<button disabled="@busy" @onclick="()=>Restore(Id!.Value)">@T["恢复会话"]</button>}
+    else{<button disabled="@(busy||Processing)" @onclick="()=>Archive(Id!.Value)">@T["归档会话"]</button>}
+    <button class="delete-conversation" disabled="@(busy||Processing)" @onclick="()=>BeginDelete(view.Conversation)">@T["删除会话"]</button>
+   }
+  </div>
+ </details>
+</div>
+@if(IsArchived){<p class="archived-note">@T["此会话已归档。记录、引用和产出已保留，恢复后可继续交流。"]</p>}
+@if(view.HasEarlier){<div class="conversation-history-loader" data-history-loader><button class="button" type="button" disabled="@(loadingEarlier||loading)" @onclick="LoadEarlier">@if(loadingEarlier){<BusySpinner/>}@T[loadingEarlier?"正在加载更早消息…":"加载更早消息"]</button></div>}
+@if(view.Conversation.Origin=="scheduled"){<p class="muted">@T["这是一次自动化任务的执行对话。继续讨论只影响本次执行。"] <a href="scheduled-tasks?view=runs">@T["查看执行记录"]</a></p>}
+<ConversationHistoricalReferences View="@view"/>
+<AgentErrorBoundary Context="@("replies:"+Id)"><ChildContent>
+@{DateTime? lastActivity=null;}
+@foreach(var block in ReplyLayout){var reply=block.Reply;var previousActivity=lastActivity;lastActivity=LastMessageTime(block);<AgentErrorBoundary Context="@("reply:"+block.Id)"><ChildContent><ConversationReplyRegion @key="block.Id" @ref="replyRegions[block.Id]" AfterRefresh="ReplyRefreshed">
+@{var prior=previousActivity;var replyEvents=reply is null?[]:ReplyEvents(reply);var finished=reply is null?null:FinishTime(reply.Last);var assistantTime=finished?.CreatedAt??reply?.Last.CreatedAt??DateTime.MinValue;var loadDetails=HistoryLoader(reply);var unavailable=reply?.Turns.SelectMany(t=>t.UnavailableSources).ToHashSet()??[];}
+<article class="turn" @key="block.Id" data-reply-id="@block.Id" id="@($"reply-{block.Id}")">
+@foreach(var input in block.Inputs){var item=input.Message;var separator=TimeBreak(prior,item.CreatedAt);prior=item.CreatedAt;
+ @separator
+ <div class="message-block user-message" @key="item.Id" id="@($"message-{item.Id}")" data-scroll-anchor="@($"input-{item.Id}")">
+  <ConversationUserMessage Message="item" Members="view.Members" CanQuote="CanQuoteMessage" Quoted="QuoteMessage" ShowDelete="@(input.IsRoot&&MayDeleteExchange(input.Source))" CanDelete="@(input.IsRoot&&CanDeleteExchange(input.Source))" Deleted="()=>BeginDeleteExchange(input.Source)">
+   <Header>@MessageHeader(IsGroup?item.AuthorName:T["我"],item.CreatedAt,item.AuthorId==view.ViewerId?"已发送":null,InputReceipt(input))</Header>
+  </ConversationUserMessage>
+ </div>}
+@if(reply is not null&&!ShowReply(reply)){
+ @TimeBreak(prior,assistantTime)
+ <p class="group-attention agent-status-line" id="@($"message-{block.Id}")" data-scroll-anchor="@($"answer-{block.Id}")" role="status">@if(reply.Last.State=="running"){<BusySpinner/>}<span class="agent-status-text"><span class="group-attention-name">@T["小易"]</span> · @GroupAttentionText(reply) <AgentProcessingDuration Turns="@reply.Turns" Events="@replyEvents" Compact="true"/></span></p>}
+else if(reply is not null){
+ @TimeBreak(prior,assistantTime)
+ <div class="message-block assistant-message" id="@(block.Inputs.Any(i=>i.Message.Id==block.Id)?null:$"message-{block.Id}")" data-scroll-anchor="@($"answer-{block.Id}")">
+ <section class="message assistant assistant-response @(reply.Last.State=="running"&&liveTurn==reply.Last.Id&&liveText.Length>0?"live-answer":"")" aria-label='@T["小易回复"]'>
+  <div class="assistant-heading"><strong class="assistant-name">@T["小易"]</strong><ConversationTimestamp At="assistantTime" Label='@(finished is null?"开始于":finished.Kind=="failed"?"结束于":"回复于")'/><AgentProcessingDuration Turns="@reply.Turns" Events="@replyEvents"/></div>
+  <AgentTurnProgress @key='(nameof(AgentTurnProgress),reply.Last.Id)' LoadDetails="loadDetails" Revision="@view.EventAccessRevision" Turns="@reply.Turns" PendingConfirmation="@view.Proposals.Any(p=>reply.Turns.Any(t=>t.Id==p.TurnId)&&p.HasConfirmationCard())" Events="@replyEvents" Running="@(reply.Last.State=="running")" Failed="@(reply.Last.State=="failed")" Streaming="@(liveTurn==reply.Last.Id&&liveText.Length>0)"/>
+  <div class="assistant-segment" @key="reply.Last.Id" data-turn-id="@reply.Last.Id">
+  @if(reply.Last.State=="running"&&liveTurn==reply.Last.Id&&liveText.Length>0){<div class="agent-answer agent-answer-live">@liveText</div>}
+  @if(reply.Last.Answer.Length>0){<div class="agent-answer">@((MarkupString)AgentAnswerMarkdown.RenderStable(reply.Last.Answer))</div>}
+  @if(reply.Last.ContentRestricted){<p class="muted" role="status">@T[AgentTurn.RestrictedMessage]</p>}
+  else if(reply.Last.Error.Length>0){
+   @if(view.Proposals.Any(p=>(p.Id==reply.Last.ContinuationProposalId||reply.Turns.Any(t=>t.Id==p.TurnId))&&p.State=="confirmed")){<p class="muted">@T["已确认的操作已保存；后续处理未完成。"]</p>}
+   <p class="error" role="alert">@reply.Last.Error</p>
+  }
+  @if(view.Proposals.Any(p=>reply.Turns.Any(t=>t.Id==p.TurnId))){
+   <div class="assistant-artifacts" aria-label='@T["本轮产出"]'><CascadingValue Name="GroupProposal" Value="IsGroup">
+    @foreach(var proposal in view.Proposals.Where(p=>reply.Turns.Any(t=>t.Id==p.TurnId))){
+     @if(IsGroup){<p class="muted artifact-author">@(proposal.State=="confirmed"?T.Format("提出人：{0} · 确认人：{1}",MemberName(proposal.RequestedBy),MemberName(proposal.ExecutorUserId)):T.Format("提出人：{0} · 有权限的群成员均可确认",MemberName(proposal.RequestedBy)))</p>}
+     @if(proposal.IsOpenForReview()){
+     @if(proposal.HasConfirmationCard()){
+     @if(proposal.ConfirmationReason.Length>0){<p class="muted" role="status">@proposal.ConfirmationReason</p>}
+     <AgentErrorBoundary Context="@AgentProposalPresentation.RenderContext(proposal)"><ChildContent><AgentProposalCard @key="proposal.Id" Proposal="proposal" Busy="@(ProposalBusy(proposal))" Confirmed="()=>Confirm(proposal)" Cancelled="()=>Cancel(proposal)" Precheck="OperationPrecheck(proposal)" Prechecked="()=>PrecheckOperations(proposal)" RecheckRequested="()=>RecheckOperations(proposal)"/></ChildContent><ErrorContent><p class="muted">@T["这张操作卡暂时无法显示，可重新核对或刷新。"]</p></ErrorContent></AgentErrorBoundary>
+     }else if(reply.Last.State!="running"){<AgentErrorBoundary Context="@AgentProposalPresentation.RenderContext(proposal)"><ChildContent><AgentProposalResult @key="proposal.Id" Proposal="proposal"/></ChildContent><ErrorContent><p class="muted">@T["这张操作卡暂时无法显示，可重新核对或刷新。"]</p></ErrorContent></AgentErrorBoundary>}
+     }else{<AgentErrorBoundary Context="@AgentProposalPresentation.RenderContext(proposal)"><ChildContent><AgentProposalResult @key="proposal.Id" Proposal="proposal" Busy="@(ProposalRecheckBusy(proposal))" Rechecked="()=>Recheck(proposal)"/></ChildContent><ErrorContent><p class="muted">@T["这张操作卡暂时无法显示，可重新核对或刷新。"]</p></ErrorContent></AgentErrorBoundary>}
+     @if(confirmingProposal==proposal.Id&&!view.Turns.Any(t=>t.ContinuationProposalId==proposal.Id)){<p class="confirmation-progress" role="status">@T["正在执行已确认的操作…"]</p>}
+     @if(confirmationErrors.TryGetValue(proposal.Id,out var confirmationError)){<p class="error" role="alert">@confirmationError</p>}
+     @if(proposal.IsOpenForReview()&&(confirmationErrors.ContainsKey(proposal.Id)||view.Turns.Any(t=>t.ContinuationProposalId==proposal.Id&&t.State=="failed"))){<button class="button" disabled="@ProposalRecheckBusy(proposal)" @onclick="()=>Recheck(proposal)">@T["重新核对"]</button>}
+    }
+   </CascadingValue></div>
+  }
+  @if(!IsGroup&&reply.Last.State!="running"&&replyEvents.Any(e=>e.Tool is "save_memory" or "update_memory" or "forget_memory")){
+   <AgentMemoryPanel @key="reply.Last.Id" Turn="reply.Last.Id"/>
+  }
+  <AgentTurnOutputs Events="@replyEvents" UnavailableSources="@unavailable"/>
+  <AgentTurnTemplates Events="@replyEvents"/>
+  <AgentTurnSources LoadDetails="loadDetails" Revision="@view.EventAccessRevision" Events="@replyEvents" UnavailableSources="@unavailable" Embedded="true"/>
+  </div>
+ </section>
+ <ConversationMessageActions Text="@reply.Last.Answer" Pending='@(reply.Last.State=="running"||busy)' CanQuote="@CanQuoteMessage" Quoted="QuoteMessage" ScheduleHref="@ScheduleHref(reply)" ShowDelete="@MayDeleteExchange(reply)" CanDelete="@CanDeleteExchange(reply)" Deleted="()=>BeginDeleteExchange(reply)"/>
+ </div>
+}
+</article></ConversationReplyRegion></ChildContent><ErrorContent><p class="muted">@T["这条回复暂时无法显示，刷新或继续对话后可恢复。"]</p></ErrorContent></AgentErrorBoundary>}
+</ChildContent><ErrorContent><p class="error" role="alert">@T["这部分对话暂时无法显示，刷新或继续对话后可恢复。"]</p></ErrorContent></AgentErrorBoundary>
+DateTime? beforePending=ReplyLayout.LastOrDefault() is {} tail?LastMessageTime(tail):null;
+@foreach(var pending in PendingMessages){
+ var separator=TimeBreak(beforePending,pending.CreatedAt);beforePending=pending.CreatedAt;
+ @separator
+ <article class="turn pending-turn" @key="pending.Submission.Key" id="@($"message-{pending.Submission.Key}")">
+  <div class="message-block user-message"><div class="message user">
+   @MessageHeader(IsGroup?pending.AuthorName:T["我"],pending.CreatedAt,pending.Accepted?"已发送":pending.Queued?"等待发送":pending.Sending?"发送中…":"未确认发送")
+   @foreach(var mention in pending.Submission.Mentions){<span class="tag">@@@(mention.Type=="assistant"?T["小易"]:mention.Name)</span>}
+   <p>@pending.Submission.Text</p>
+   @if(pending.Submission.Files.Count>0){<div class="pending-attachments">@foreach(var file in pending.Submission.Files){<span>@file.Name · @FileSizeLabel.Format(file.Size)</span>}</div>}
+   @if(!pending.Accepted&&!pending.Sending){<div class="pending-message-error" role="alert"><span class="error-text">@pending.Error</span><button type="button" class="text-link" disabled="@(busy||!Outbox.CanRetry(pending))" @onclick="()=>RetrySend(pending)">@T["重试"]</button></div>}
+  </div></div>
+ </article>
+}
+@if(IsGroup&&GroupNoticeVisible() is {} notice){<p class="group-attention agent-status-line" role="status">@if(notice.Phase!=GroupReplyPhase.Unavailable){<BusySpinner/>}<span class="agent-status-text"><span class="group-attention-name">@T["小易"]</span> · @GroupNoticeText(notice)</span></p>}
+@if(!IsArchived){<div class="chat-composer-dock" data-composer-dock><ConversationComposer @key="Id" @ref="composer" ConversationId="Id!.Value" DropTargetId="@chatDropId" Group="IsGroup" Suggestions="@ComposerSuggestions" ConfirmationMode="@view.Conversation.ConfirmationMode" ConfirmationModeChanged="ChangeConfirmationMode" @bind-Text="message" Processing="busy" Running="Processing" AgentReady="availability?.Ready==true" CanStop="Runs.CanStop(Id.Value,view.ViewerId)" CanAppend="Runs.CanAppend(Id.Value,view.ViewerId,IsGroup)" RunningExecutor="Runs.Executor(Id.Value)" ViewerId="view.ViewerId" Members="view.Members" Error="@sendError" Submitted="Send" Stopped="StopRun"/></div>}
+<ConversationScrollControl @ref="scrollControl" LoadEarlier="LoadEarlier" @key='("scroll",Id,MessageId)' MessageId="MessageId" TargetId="@chatDropId" Revision="@ScrollRevision" />
+}
+</section></div>}
+@if(renameId.HasValue){<div class="rename-overlay dialog-overlay"><section class="rename-dialog compact-dialog" @ref="renameDialog" @onkeydown="RenameDialogKey" role="dialog" aria-modal="true" aria-labelledby="rename-title"><h2 id="rename-title">@T["重命名会话"]</h2><CascadingValue Name="FeedbackInline" Value="true"><Feedback Error="@error"/></CascadingValue><label>@T["会话名称"]<input autofocus @bind="renameTitle" @bind:event="oninput" maxlength="80" @onkeydown="RenameKey"/></label><div class="actions"><button class="button" disabled="@busy" @onclick="()=>renameId=null">@T["取消"]</button><button class="button primary" disabled="@(busy||string.IsNullOrWhiteSpace(renameTitle))" @onclick="Rename">@T["保存名称"]</button></div></section></div>}
+@if(deleteConversation is not null){<div class="rename-overlay dialog-overlay"><section class="rename-dialog compact-dialog" @ref="deleteDialog" @onkeydown="DeleteDialogKey" role="dialog" aria-modal="true" aria-labelledby="delete-conversation-title"><h2 id="delete-conversation-title">@T[DeleteLabel(deleteConversation)]</h2><p class="delete-conversation-name">@ConversationTitle(deleteConversation)</p><p>@T[DeleteDescription(deleteConversation)]</p>@if(deleteConversation.Kind=="private"&&!deleteConversation.TemporaryChat){<label class="check"><input type="checkbox" @bind="clearSourceMemory"/>@T["同时清除此会话保存的个人记忆条目"]</label>}<CascadingValue Name="FeedbackInline" Value="true"><Feedback Error="@error"/></CascadingValue>@if(busy){<p class="muted" role="status"><BusySpinner/>@T["正在处理…"]</p>}<div class="actions"><button class="button" disabled="@busy" @onclick="()=>deleteConversation=null">@T["取消"]</button><button class="button danger" disabled="@busy" @onclick="Delete">@T[DeleteLabel(deleteConversation)]</button></div></section></div>}
+@if(deleteExchange is not null){<DeleteConfirmation Title="删除本轮对话" Description="删除本次消息及对应回复？仅属于本轮的附件和生成文件将被清理；已存入资料库或业务单据的内容不受影响。此操作无法撤销。" Subject="@ConversationText.Compact(deleteExchange.First.Input,160)" Busy="busy" Error="@error" Confirmed="DeleteExchange" Cancelled="()=>deleteExchange=null"/>}
+@if(clearHistory is not null){
+ <DeleteConfirmation Title="清空群聊历史" Subject="@ConversationTitle(clearHistory)"
+  Description="将清空所有成员的聊天记录、会话附件和生成文件，重置小易上下文，未确认的提案将失效。群聊和成员保留，已保存的业务单据和资料库内容不受影响。此操作无法撤销。"
+  Busy="busy" Error="@error" Confirmed="ClearHistory" Cancelled="()=>clearHistory=null"/>
+}
+@code{
+ AgentConversation? clearHistory;
+ bool GroupProcessing(Guid id)=>(id==Id?Processing:Runs.IsRunning(id))
+  ||Runs.Notice(id)?.Phase is GroupReplyPhase.Received or GroupReplyPhase.Queued;
+ void BeginClearHistory(AgentConversation group)
+ {
+  if(busy||GroupProcessing(group.Id))return;
+  error=success=null;clearHistory=group;
+ }
+ async Task ClearHistory()
+ {
+  if(busy||clearHistory is null)return;
+  var id=clearHistory.Id;
+  if(GroupProcessing(id)){error="小易正在处理，请停止或等待本轮结束后清空群聊历史。";return;}
+  busy=true;error=success=null;
+  try
+  {
+   await Agent.ClearGroupHistoryAsync(id);
+   clearHistory=null;
+   if(conversations.FirstOrDefault(c=>c.Id==id) is {} row)row.Preview="";
+   if(Id==id)
+   {
+    oldestLoaded=null;loadingEarlier=false;sendError=null;
+    if(view is not null)view=new(view.Conversation,[],[]){ViewerId=view.ViewerId,Members=view.Members};
+    await Load(force:true);
+   }
+   success="群聊历史已清空。";
+  }
+  catch(RuleViolation ex){error=ex.Message;}
+  catch(Exception ex)when(ex is not OutOfMemoryException){Logger.LogWarning(ex,"清空群聊历史失败 conversation={ConversationId}",id);error="群聊历史未能清空，请重试。";}
+  finally{busy=false;}
+ }
+ ConversationReplyGroup? deleteExchange;
+ bool conversationListOpen;
+ ConversationScrollControl? scrollControl;AgentTurnCursor? oldestLoaded;bool loadingEarlier;
+ bool Processing=>Id.HasValue&&(Runs.IsRunning(Id.Value)||view?.Turns.Any(t=>t.State=="running")==true);
+ // 只有当前视图确实停在运行中且本机没有运行时才需要回收过期租约；普通进入和轮询保持只读，避免与另一会话争写锁。
+ bool NeedsRecovery(Guid id)=>!Runs.IsRunning(id)&&view?.Turns.Any(t=>t.State=="running")==true;
+ Dictionary<string,AgentOperationsPrecheck> operationPrechecks=new();HashSet<Guid> prechecking=new();
+ AgentOperationsPrecheck? OperationPrecheck(AgentProposal p)=>operationPrechecks.GetValueOrDefault(p.Id+"/"+p.Hash);
+ async Task PrecheckOperations(AgentProposal p)
+ {
+  if(prechecking.Contains(p.Id)||ProposalBusy(p))return;prechecking.Add(p.Id);var key=p.Id+"/"+p.Hash;
+  try{operationPrechecks[key]=await Agent.PrecheckOperationsAsync(p.ConversationId,p.Id,p.Hash);}
+  catch(RuleViolation ex){operationPrechecks[key]=new(false,ex.Code,ex.Message,[]);}
+  catch(Exception ex)when(ex is not OutOfMemoryException){operationPrechecks[key]=new(false,"precheck_failed","核对未完成，请重试。",[]);}
+  finally{prechecking.Remove(p.Id);if(!disposed)StateHasChanged();}
+ }
+ async Task RecheckOperations(AgentProposal p)
+ {
+  if(ProposalBusy(p))return;busy=true;error=success=null;confirmationErrors.Remove(p.Id);var id=p.ConversationId;operationPrechecks.Remove(p.Id+"/"+p.Hash);
+  try{await Runs.RecheckOperationsAsync(await CurrentUser.IdentityAsync(),p);if(!disposed&&Id==id)await Load();}
+  catch(Exception ex)when(ex is not OutOfMemoryException){if(!disposed&&Id==id)confirmationErrors[p.Id]=ex is RuleViolation?ex.Message:T["本次请求未完成"];}
+  finally{busy=false;if(!disposed&&Id==id)StateHasChanged();}
+ }
+ bool MayDeleteExchange(ConversationReplyGroup reply)=>view is not null&&ConversationReplyGroup.ForDeletion(view.Turns,view.Proposals,reply.First.Id)?.CanDelete(view.Conversation,view.ViewerId)==true;
+ bool CanDeleteExchange(ConversationReplyGroup reply)=>!busy&&!Processing&&MayDeleteExchange(reply);
+ void BeginDeleteExchange(ConversationReplyGroup reply){if(!CanDeleteExchange(reply))return;error=success=null;renameId=null;deleteConversation=null;deleteExchange=view is null?null:ConversationReplyGroup.ForDeletion(view.Turns,view.Proposals,reply.First.Id);}
+ string? ScheduleHref(ConversationReplyGroup reply)=>!IsGroup&&reply.Last.State=="ready"&&!reply.Last.ContentRestricted&&view is not null?$"scheduled-tasks?source={view.Conversation.Id}&turn={reply.First.Id}":null;
+ async Task DeleteExchange()
+ {
+  if(deleteExchange is null||!CanDeleteExchange(deleteExchange)||!Id.HasValue)return;
+  var chat=Id.Value;var removed=deleteExchange.Turns.Select(t=>t.Id).ToHashSet();busy=true;error=success=null;
+  try{await Agent.DeleteExchangeAsync(chat,deleteExchange.First.Id);deleteExchange=null;liveEvents.RemoveAll(e=>removed.Contains(e.TurnId));eventIndex.Clear();if(liveTurn.HasValue&&removed.Contains(liveTurn.Value)){liveTurn=null;ClearLiveText();}await Load();success="本轮对话已删除。";}
+  catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}
+ }
+ readonly string chatDropId="chat-drop-"+Guid.NewGuid().ToString("N");
+ string ConversationTitle(AgentConversation c)=>c.Kind=="private"&&c.TitleSource=="default"?T["新会话"]:c.Kind=="group"?T["群聊 · "]+c.Title:c.Title;
+ bool IsArchived=>view?.Conversation.Archived==true;
+ Guid viewerId;
+ string DeleteLabel(AgentConversation c)=>c.Kind=="private"?"删除会话":c.OwnerId==viewerId?"解散群聊":"退出群聊";
+ string DeleteDescription(AgentConversation c)=>c.Kind=="group"&&c.OwnerId!=viewerId?"退出后无法继续访问此群聊；其他成员的消息和文件保留。":"删除后无法恢复会话，群聊对所有成员生效。会话附件和生成文件将被清理，已存入资料库或业务单据的内容不受影响；无引用文件在至少 24 小时保护期后自动回收。";
+ bool showArchived,dialogFocused;Guid? renameId;string renameTitle="";ElementReference renameDialog,deleteDialog;AgentConversation? deleteConversation;
+ // 首屏只取 10 个完整对话；更早记录继续用“加载更早”按需读取，避免长会话一次渲染过多 DOM。
+ const int InitialTurnLimit=10;
+ [Parameter]public Guid? Id{get;set;}[SupplyParameterFromQuery(Name="message")]public Guid? MessageId{get;set;}ConversationComposer? composer;IReadOnlyList<AgentConversation> conversations=[];AgentConversationView? view;AgentAvailability? availability;bool allowed,busy,disposed;string message="";string? error,success,sendError;readonly CancellationTokenSource polling=new();Task? pollTask;bool loading;int invitationCount; bool hasMoreConversations,loadingMoreConversations,loadingConversations;int navigationVersion; bool IsGroup=>view?.Conversation.Kind=="group";
+ Guid? liveTurn;string liveText="";readonly StringBuilder liveBuffer=new();readonly List<AgentProgressEvent> liveEvents=[];long liveRenderAt;
+ int loadVersion,refreshFailures;long refreshLogAt,connectionRevision;
+ bool OpeningConversation=>Id.HasValue&&view is null&&loading;
+ readonly Dictionary<Guid,ConversationReplyRegion> replyRegions=[];
+ IReadOnlyList<ConversationReplyBlock> replyLayout=[];
+ IReadOnlyList<ConversationReplyBlock> ReplyLayout{get{_ = Replies;return replyLayout;}}
+ AgentConversationView? groupedView;IReadOnlyList<ConversationReplyGroup> replies=[];Dictionary<Guid,Guid> replyRoots=[];
+ IReadOnlyList<ConversationReplyGroup> Replies
+ {
+  get
+  {
+   if(!ReferenceEquals(groupedView,view))
+   {
+    groupedView=view;
+    try
+    {
+     replies=view is null?[]:ConversationReplyGroup.Build(view.Turns,view.Proposals);
+     replyRoots=replies.SelectMany(r=>r.Turns.Select(t=>(t.Id,Root:r.First.Id))).ToDictionary(x=>x.Id,x=>x.Root);
+    }
+    catch(Exception ex)when(ex is not OutOfMemoryException)
+    {
+     Logger.LogError(ex,"小易回复分组失败 conversation={ConversationId}",Id);
+     replies=view?.Turns.Select(t=>new ConversationReplyGroup(t)).ToArray()??[];
+     replyRoots=replies.SelectMany(r=>r.Turns.Select(t=>(t.Id,Root:r.First.Id))).ToDictionary(x=>x.Id,x=>x.Root);
+    }
+    replyLayout=view is null?[]:ConversationReplyLayout.Build(view.Turns,replies,r=>r.Last.State=="running"||ShowReply(r));
+   }
+   return replies;
+  }
+ }
+ Task PreserveReadingPosition()=>view is not null&&scrollControl is not null?scrollControl.PreservePositionAsync(keepFollowing:true):Task.CompletedTask;
+ Task ReplyRefreshed()=>scrollControl?.ContentChangedAsync()??Task.CompletedTask;
+ IReadOnlyList<AgentProgressEvent>? indexedHistory;Dictionary<Guid,AgentProgressEvent[]> historyEvents=[],eventIndex=[];
+ object ScrollRevision=>(view,PendingMessages.Count,view?.HasEarlier,view?.Turns.Count,view?.Turns.LastOrDefault()?.Id,view?.Turns.LastOrDefault()?.State,view?.Turns.LastOrDefault()?.Answer.Length,view?.Events.Count,liveEvents.Count,liveBuffer.Length,Id.HasValue?Runs.Notice(Id.Value)?.ReceivedAt:null);
+ Guid? confirmingProposal;readonly Dictionary<Guid,string> confirmationErrors=[];
+ // 思考快照按轮原地更新，同一 sequence 以最新一次为准。
+ IReadOnlyList<AgentProgressEvent> TurnEvents(Guid turn)
+ {
+  if(!ReferenceEquals(indexedHistory,view?.Events)){indexedHistory=view?.Events;historyEvents=(view?.Events??[]).GroupBy(e=>e.TurnId).ToDictionary(g=>g.Key,g=>g.ToArray());eventIndex.Clear();}
+  if(!eventIndex.TryGetValue(turn,out var events)){events=(historyEvents.GetValueOrDefault(turn)??[]).Concat(liveEvents.Where(e=>e.TurnId==turn)).GroupBy(e=>e.Sequence).Select(g=>g.MaxBy(e=>e.CreatedAt)!).OrderBy(e=>e.Sequence).ToArray();eventIndex[turn]=events;}
+  return events;
+ }
+ Func<AgentEventPart,Task<AgentEventDetails>>? HistoryLoader(ConversationReplyGroup? reply)
+ {
+  if(reply is null||reply.Last.State=="running")return null;
+  return part=>Agent.HistoryDetailsAsync(reply.First.ConversationId,reply.Turns.Where(t=>!t.ContentRestricted).Select(t=>t.Id).ToArray(),part);
+ }
+ IReadOnlyList<AgentProgressEvent> ReplyEvents(ConversationReplyGroup reply)=>reply.Turns.SelectMany(t=>TurnEvents(t.Id)).ToArray();
+ protected override void OnInitialized(){base.OnInitialized();connectionRevision=Connection.Revision;Runs.Progress+=ObserveProgress;Runs.GroupChanged+=GroupNoticeChanged;Outbox.Changed+=OutboxChanged;}
+ async void ObserveProgress(Guid conversation,AgentProgressEvent item){try{await OnProgress(conversation,item);}catch(Exception ex)when(ex is not OutOfMemoryException){ /* A detached page must never affect execution. */ }}
+ async Task OnProgress(Guid conversation,AgentProgressEvent item)
+ {
+  if(disposed||Id!=conversation)return;
+  await InvokeAsync(async()=>{
+   if(disposed||Id!=conversation)return;
+   var reload=view?.Turns.Any(t=>t.Id==item.TurnId)!=true||item.Kind is "started" or "proposal" or "completed" or "failed";
+   if(reload)await Load();
+   if(view?.Turns.Any(t=>t.Id==item.TurnId&&!t.ContentRestricted)!=true){if(reload)StateHasChanged();return;}
+   if(item.Kind=="text_delta")liveBuffer.Append(item.Text);
+   else{liveEvents.RemoveAll(e=>item.Sequence>0&&e.TurnId==item.TurnId&&e.Sequence==item.Sequence);liveEvents.Add(item);eventIndex.Remove(item.TurnId);/* 工具执行期间保留刚说完的计划，等 commentary 事件落进度后交接。 */if(item.Kind is "model" or "commentary" or "completed" or "failed")ClearLiveText();}
+   if(item.Kind=="started"){liveTurn=item.TurnId;ClearLiveText();}
+
+   // 流式分片和思考快照最多每 150ms 刷一次，避免逐字重绘整段回复。
+   if(!reload&&(item.Kind is "text_delta" or "reasoning")&&Environment.TickCount64-liveRenderAt<150)return;
+   if(liveBuffer.Length!=liveText.Length)liveText=liveBuffer.ToString();
+   liveRenderAt=Environment.TickCount64;
+   _=Replies;
+   if(!reload&&replyRoots.TryGetValue(item.TurnId,out var root)&&replyRegions.TryGetValue(root,out var region))region.Refresh();else StateHasChanged();
+  });
+ }
+ string MemberName(Guid? id)=>view?.Members.FirstOrDefault(m=>m.Id==id)?.Name??"已退出成员";
+ void ClearLiveText(){liveBuffer.Clear();liveText="";}
+ void SetLiveText(string text){liveBuffer.Clear();liveBuffer.Append(text);liveText=text;}
+ protected override async Task OnParametersSetAsync(){conversationListOpen=false;refreshFailures=0;sendError=null;error=success=null;view=null;oldestLoaded=null;message="";renameId=null;deleteConversation=null;clearHistory=null;deleteExchange=null;liveTurn=null;ClearLiveText();liveEvents.Clear();eventIndex.Clear();replyRegions.Clear();loadingEarlier=false;await Load(force:true,refreshNavigation:conversations.Count==0);if(Id is Guid id && Drafts.Read<AgentLaunchDraft>(AgentLaunchDraft.Key(id)) is {} launch){message=launch.Text;Drafts.Clear(AgentLaunchDraft.Key(id));}}
+ protected override async Task OnAfterRenderAsync(bool firstRender){if(firstRender)pollTask=Poll();try{if((renameId.HasValue||deleteConversation is not null)&&!dialogFocused){dialogFocused=true;await JS.InvokeVoidAsync("monoDialogs.open",renameId.HasValue?renameDialog:deleteDialog);}else if(!renameId.HasValue&&deleteConversation is null&&dialogFocused){dialogFocused=false;await JS.InvokeVoidAsync("monoDialogs.close");}}catch(Microsoft.JSInterop.JSException){}}
+ async Task Poll()
+ {
+  try
+  {
+   using var timer=new PeriodicTimer(TimeSpan.FromSeconds(3));var tick=0;
+   while(await timer.WaitForNextTickAsync(polling.Token))
+   {
+    if(disposed)break;tick++;
+    try
+    {
+     await InvokeAsync(async()=>{
+      if(disposed||loading||loadingEarlier||loadingMoreConversations||loadingConversations)return;
+      // Even a private live reply must notice revoked access. No-change polls keep the current UI.
+      if(Id.HasValue)
+      {
+       var list=tick%5==0;
+       var changed=await RefreshConversation(list);
+       // 断线期间的进度事件可能丢失；本机已无运行时，以服务端状态强制重读一次。
+       if(!changed&&refreshFailures==0&&list&&view?.Turns.Any(t=>t.State=="running")==true&&!Runs.IsRunning(Id.Value))
+        changed=await RefreshConversation(list,force:true);
+       // 只在临过期窗口重绘一次，避免已过期的旧提案让页面每轮都重绘。
+       if(changed||view?.Proposals.Any(p=>p.State=="pending"&&p.ExpiresAt>DateTime.UtcNow&&p.ExpiresAt<=DateTime.UtcNow.AddSeconds(3))==true)StateHasChanged();
+      }
+      else if(tick%5==0){await Load();StateHasChanged();}
+     });
+    }
+    // 单次读取失败不能终止轮询；下一次 tick 继续，页面才不会被旧状态卡住。
+    catch(OperationCanceledException)when(polling.IsCancellationRequested){break;}
+    catch(ObjectDisposedException){break;}
+    catch(Exception ex)when(ex is not OutOfMemoryException){if(Environment.TickCount64-refreshLogAt>=60_000){refreshLogAt=Environment.TickCount64;Logger.LogWarning(ex,"小易会话轮询失败 conversation={ConversationId}",Id);}}
+   }
+  }
+  catch(OperationCanceledException){}catch(ObjectDisposedException){}
+ }
+ int confirmationVersion;
+ // 后台读取可能早于模式保存发起，不能用它的旧值覆盖刚选定的结果。
+ AgentConversationView? PreserveConfirmationMode(AgentConversationView? loaded,int version)
+ {
+  if(loaded is not null&&view?.Conversation.Id==loaded.Conversation.Id&&version!=confirmationVersion)loaded.Conversation.ConfirmationMode=view.Conversation.ConfirmationMode;
+  return loaded;
+ }
+ async Task<bool> RefreshConversation(bool refreshList=false,bool force=false)
+ {
+  if(loading||loadingEarlier||!Id.HasValue)return false;loading=true;var request=++loadVersion;var id=Id.Value;var modeVersion=confirmationVersion;var connectionVersion=Connection.Revision;
+  // Reuse the normal poll after reconnect, but bypass cached snapshots once.
+  force|=connectionVersion!=connectionRevision;
+  try{
+   // force 用于本机已无运行、视图仍停在 running 的场景：跳过单个视图缓存，直接读服务端。
+   var loaded=await Agent.RefreshAsync(id,force?null:view,new(From:oldestLoaded,Target:MessageId,Limit:InitialTurnLimit,DeferHistory:true),recoverExpired:NeedsRecovery(id));if(disposed||Id!=id||request!=loadVersion||loadingEarlier)return false;
+   var changed=!ReferenceEquals(view,loaded);
+   if(changed){await PreserveReadingPosition();if(disposed||Id!=id||request!=loadVersion||loadingEarlier)return false;}
+   // 群主清空历史后，其他成员的侧栏也要随当前对话更新。
+   if(IsGroup&&view!.Conversation.ContextRevision!=loaded.Conversation.ContextRevision)refreshList=true;
+   view=PreserveConfirmationMode(loaded,modeVersion);ReconcilePending();
+   if(changed)SyncConversationState(id,loaded);
+   if(refreshList||!allowed){if(changed)StateHasChanged();await LoadNavigation(request);await LoadAuxiliary(request);changed=true;}if(disposed||Id!=id||request!=loadVersion)return false;allowed=true;
+   if(connectionRevision!=connectionVersion){connectionRevision=connectionVersion;changed=true;}
+   if(refreshFailures>0){refreshFailures=0;changed=true;}return changed;
+  }
+  catch(RuleViolation ex)when(IsTransientRefresh(ex)){return RefreshFailed(id,request,ex);}
+  catch(RuleViolation ex){if(Id==id&&request==loadVersion){refreshFailures=0;view=null;liveTurn=null;ClearLiveText();liveEvents.Clear();eventIndex.Clear();replyRegions.Clear();error=ex.Message;}return true;}
+  catch(Exception ex)when(ex is not OutOfMemoryException&&ex is not OperationCanceledException){if(request==loadVersion&&Environment.TickCount64-refreshLogAt>=60_000){refreshLogAt=Environment.TickCount64;Logger.LogWarning(ex,"小易会话刷新失败 conversation={ConversationId}",id);}return false;}
+  finally{if(request==loadVersion)loading=false;}
+ }
+ // 临时读取失败保留已经显示的内容；明确的权限/会话错误仍走原来的清理路径。
+ static bool IsTransientRefresh(RuleViolation error)=>error.Code is "data_conflict" or "maintenance_busy";
+ bool RefreshFailed(Guid? id,int request,RuleViolation failure)
+ {
+  if(disposed||Id!=id||request!=loadVersion)return false;
+  var wasVisible=refreshFailures>=3;refreshFailures=Math.Min(3,refreshFailures+1);
+  if(Environment.TickCount64-refreshLogAt>=60_000){refreshLogAt=Environment.TickCount64;Logger.LogWarning("小易会话暂时无法刷新 conversation={ConversationId} code={Code}",id,failure.Code);}
+  return !wasVisible&&refreshFailures==3;
+ }
+ void SyncConversationState(Guid id,AgentConversationView? loaded)
+ {
+  oldestLoaded=loaded?.Turns.FirstOrDefault() is {} first?AgentTurnCursor.From(first):null;
+  if(loaded is {Turns.Count:0,HasEarlier:false})
+  {
+   replyRegions.Clear();deleteExchange=null;operationPrechecks.Clear();confirmationErrors.Clear();
+  }
+  // Drop protected live events as soon as a view loses permission; a later grant must not
+  // resurrect a snapshot captured before revocation.
+  var readable=(loaded?.Turns??[]).Where(t=>!t.ContentRestricted&&t.State=="running").Select(t=>t.Id).ToHashSet();
+  if(liveEvents.RemoveAll(e=>!readable.Contains(e.TurnId))>0)eventIndex.Clear();
+  var status=Runs.Status(id);
+  if(status is not null&&loaded?.Turns.Any(t=>t.Id==status.TurnId&&t.State=="running"&&!t.ContentRestricted)==true){liveTurn=status.TurnId;SetLiveText(status.Text);}else{liveTurn=null;ClearLiveText();}
+  if(status is not null&&status.UserId==loaded?.ViewerId&&status.Error.Length>0)sendError=status.Error;
+ }
+ async Task LoadNavigation(int request)
+ {
+  var archived=showArchived;var navigation=++navigationVersion;loadingMoreConversations=false;loadingConversations=true;
+  try
+  {
+   var through=conversations.Count>20?AgentConversationCursor.From(conversations[^1]):null;
+   var page=await Agent.ListPageAsync(archived,through:through);
+   if(disposed||request!=loadVersion||navigation!=navigationVersion)return;
+   conversations=page.Items;hasMoreConversations=page.HasMore;allowed=true;StateHasChanged();
+  }
+  finally{if(navigation==navigationVersion)loadingConversations=false;}
+ }
+ async Task LoadAuxiliary(int request)
+ {
+  var available=Agent.AvailabilityAsync();var preferences=Agent.PreferencesAsync();
+  await Task.WhenAll(available,preferences);
+  if(disposed||request!=loadVersion)return;
+  availability=await available;invitationCount=(await preferences).Invitations.Count;
+ }
+ // 切换会话立即发起新读取，过期请求不能覆盖当前内容或清除加载状态。
+ Task Load()=>Load(false);
+ async Task Load(bool force,bool refreshNavigation=true)
+ {
+  if(disposed||!force&&(loading||loadingEarlier))return;loading=true;var request=++loadVersion;var id=Id;var modeVersion=confirmationVersion;
+  try{
+   viewerId=await CurrentUser.GetIdAsync();if(refreshNavigation)await LoadNavigation(request);if(disposed||request!=loadVersion)return;AgentConversationView? loaded=null;string? viewError=null;
+   if(id.HasValue)try{loaded=await Agent.GetAsync(id.Value,new(From:oldestLoaded,Target:MessageId,Limit:InitialTurnLimit,DeferHistory:true),recoverExpired:NeedsRecovery(id.Value));}catch(RuleViolation ex)when(!IsTransientRefresh(ex)){viewError=ex.Message;Logger.LogWarning("小易会话加载被拒绝 conversation={ConversationId} reason={Reason}",id.Value,ex.Message);}
+   if(!disposed&&Id==id&&request==loadVersion&&!loadingEarlier){await PreserveReadingPosition();if(disposed||Id!=id||request!=loadVersion||loadingEarlier)return;refreshFailures=0;allowed=true;view=PreserveConfirmationMode(loaded,modeVersion);ReconcilePending();if(id.HasValue)SyncConversationState(id.Value,loaded);if(viewError is not null)error=viewError;}
+   if(!disposed&&Id==id&&request==loadVersion)
+   {
+    StateHasChanged();
+    try{await LoadAuxiliary(request);}
+    catch(Exception ex)when(ex is not OutOfMemoryException&&ex is not OperationCanceledException)
+    {if(request==loadVersion){Logger.LogWarning(ex,"小易辅助信息加载失败");}}
+   }
+  }catch(RuleViolation ex)when(IsTransientRefresh(ex)){RefreshFailed(id,request,ex);}
+  catch(RuleViolation ex){if(!disposed&&Id==id&&request==loadVersion){refreshFailures=0;view=null;liveTurn=null;ClearLiveText();liveEvents.Clear();eventIndex.Clear();availability=null;error=ex.Message;}}
+  catch(Exception ex)when(ex is not OutOfMemoryException&&ex is not OperationCanceledException){if(!disposed&&Id==id&&request==loadVersion){Logger.LogWarning(ex,"小易会话加载失败 conversation={ConversationId}",id);error="会话暂时无法加载，请重试。";}}
+  finally{if(request==loadVersion)loading=false;}
+ }
+ async Task LoadEarlier()
+ {
+  if(loading||loadingEarlier||view?.HasEarlier!=true||!Id.HasValue||oldestLoaded is null)return;
+  var id=Id.Value;var request=loadVersion;var before=oldestLoaded;loadingEarlier=true;
+  try
+  {
+   var earlier=await Agent.GetAsync(id,new(Before:before,DeferHistory:true),recoverExpired:NeedsRecovery(id));
+   if(disposed||Id!=id||request!=loadVersion||view is null)return;
+   if(scrollControl is not null)await scrollControl.PreservePositionAsync();
+   if(disposed||Id!=id||request!=loadVersion||view is null)return;
+   view=view with{HasEarlier=earlier.HasEarlier,Turns=earlier.Turns.Concat(view.Turns).DistinctBy(t=>t.Id).ToArray(),Proposals=earlier.Proposals.Concat(view.Proposals).DistinctBy(p=>p.Id).ToArray(),Events=earlier.Events.Concat(view.Events).DistinctBy(e=>(e.TurnId,e.Sequence)).ToArray(),Knowledge=earlier.Knowledge.Concat(view.Knowledge).DistinctBy(k=>k.ChunkId).ToArray(),Documents=earlier.Documents.Concat(view.Documents).DistinctBy(d=>(d.Kind,d.Id)).ToArray()};
+   if(view.Turns.FirstOrDefault() is {} first)oldestLoaded=AgentTurnCursor.From(first);
+  }
+  catch(RuleViolation ex){if(Id==id&&request==loadVersion)error=ex.Message;}
+  catch(Exception ex)when(ex is not OutOfMemoryException&&ex is not OperationCanceledException){if(Id==id&&request==loadVersion){Logger.LogWarning(ex,"小易更早消息加载失败 conversation={ConversationId}",id);error="会话暂时无法加载，请重试。";}}
+  finally{loadingEarlier=false;}
+ }
+ async Task LoadMoreConversations()
+ {
+  if(loadingConversations||loadingMoreConversations||!hasMoreConversations||conversations.Count==0)return;
+  var navigation=++navigationVersion;var request=loadVersion;var archived=showArchived;
+  var before=AgentConversationCursor.From(conversations[^1]);loadingMoreConversations=true;
+  try
+  {
+   var page=await Agent.ListPageAsync(archived,before:before);
+   if(disposed||navigation!=navigationVersion||request!=loadVersion)return;
+   conversations=conversations.Concat(page.Items).DistinctBy(c=>c.Id).ToArray();hasMoreConversations=page.HasMore;
+  }
+  catch(Exception ex)when(ex is not OutOfMemoryException&&ex is not OperationCanceledException)
+  {
+   if(navigation==navigationVersion&&request==loadVersion){Logger.LogWarning(ex,"小易会话列表加载失败");error="会话列表暂时无法加载，请重试。";}
+  }
+  finally{if(navigation==navigationVersion)loadingMoreConversations=false;}
+ }
+ async Task Filter(bool archived)
+ {
+  if(showArchived==archived)return;
+  showArchived=archived;conversations=[];hasMoreConversations=false;
+  try{await LoadNavigation(loadVersion);}
+  catch(Exception ex)when(ex is not OutOfMemoryException&&ex is not OperationCanceledException)
+  {Logger.LogWarning(ex,"小易会话列表筛选失败");error="会话列表暂时无法加载，请重试。";}
+ }
+ void BeginRename(AgentConversation c){error=success=null;renameId=c.Id;renameTitle=c.TitleSource=="default"?"":c.Title;}
+ async Task RenameKey(KeyboardEventArgs e){if(e.Key=="Enter")await Rename();else if(e.Key=="Escape"&&!busy)renameId=null;}
+ void RenameDialogKey(KeyboardEventArgs e){if(e.Key=="Escape"&&!busy)renameId=null;}
+ async Task Rename(){if(busy||!renameId.HasValue)return;busy=true;error=success=null;try{await Agent.RenameAsync(renameId.Value,renameTitle);renameId=null;await Load();success="会话名称已更新。";}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}}
+ async Task Archive(Guid id){if(busy)return;if(Id==id&&composer is not null&&!await composer.RequestDiscardAsync())return;busy=true;error=success=null;try{await Agent.ArchiveAsync(id);if(Id==id)message="";await Load();success="会话已归档。";}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}}
+ bool clearSourceMemory;
+ void BeginDelete(AgentConversation c){if(busy)return;clearSourceMemory=false;error=success=null;renameId=null;deleteConversation=c;}
+ void DeleteDialogKey(KeyboardEventArgs e){if(e.Key=="Escape"&&!busy)deleteConversation=null;}
+ async Task Delete()
+ {
+  if(busy||deleteConversation is null)return;var id=deleteConversation.Id;busy=true;error=success=null;
+  try{
+   if(deleteConversation.Kind=="private")await Agent.DeleteAsync(id,clearSourceMemory);else if(deleteConversation.OwnerId==viewerId)await Agent.CloseGroupAsync(id);else await Agent.RemoveMemberAsync(id,viewerId);deleteConversation=null;conversations=conversations.Where(c=>c.Id!=id).ToArray();
+   Drafts.Clear(AgentLaunchDraft.Key(id));
+   if(Id==id){if(composer is not null)await composer.MarkSent();message="";view=null;liveTurn=null;ClearLiveText();liveEvents.Clear();eventIndex.Clear();replyRegions.Clear();Navigation.NavigateTo("xiaoyi");}
+   // 侧栏删除只需移除这一行；不要重载正在查看的会话，否则长对话会被整段重新鉴权。
+   success="会话列表已更新。";
+  }catch(RuleViolation ex){error=ex.Message;}
+  catch(Exception ex)when(ex is not OutOfMemoryException){Logger.LogWarning(ex,"小易会话删除失败 conversation={ConversationId}",id);error="会话删除未完成，请重试。";}
+  finally{busy=false;}
+ }
+ async Task Restore(Guid id){if(busy)return;busy=true;error=success=null;try{await Agent.RestoreAsync(id);showArchived=false;await Load();success="会话已恢复。";}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}}
+ Task New()=>CreateConversation(false);
+ async Task CreateConversation(bool temporary){if(busy)return;if(composer is not null&&!await composer.RequestDiscardAsync())return;busy=true;error=success=null;try{var id=await Agent.CreateAsync(temporary:temporary);showArchived=false;Navigation.NavigateTo("xiaoyi/"+id);}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}}
+ bool ShowReply(ConversationReplyGroup reply){
+  if(!ConversationTurnMetadata.IsGroupReply(reply.First))return true;
+  if(reply.Last.Answer.Length>0||reply.Last.Error.Length>0||reply.Last.ContentRestricted||view!.Proposals.Any(p=>reply.Turns.Any(t=>t.Id==p.TurnId)))return true;
+  if(reply.Last.State!="running")return false;
+  return ConversationTurnMetadata.GroupReplyMode(reply.First)=="mentioned"||liveTurn==reply.Last.Id&&liveText.Length>0||ReplyEvents(reply).Any(e=>e.Kind is "tool_started" or "native_tool" or "commentary"||e.Kind=="participation"&&e.Status=="participating");
+ }
+ string GroupAttentionText(ConversationReplyGroup reply)=>reply.Last.State=="running"?AgentProgressHeading.GroupAttention(ReplyEvents(reply),key=>T[key],reply.Last.Id):T["这次不插话"];
+ bool CanQuoteMessage=>!busy&&!IsArchived;
+ IReadOnlyList<string> TurnSuggestions(Guid turn)=>TurnEvents(turn).LastOrDefault(e=>e.Kind=="suggestions")?.Suggestions??[];
+ IReadOnlyList<string> ComposerSuggestions=>view?.Turns.LastOrDefault(t=>t.InvokeAgent) is {State:"ready"} last?TurnSuggestions(last.Id):[];
+ async Task QuoteMessage(string text){if(!CanQuoteMessage||composer is null)return;try{await composer.QuoteAsync(text);}catch(RuleViolation ex){error=ex.Message;}}
+ async Task Refresh(){error=success=sendError=null;await Load();}
+ AgentProgressEvent? FinishTime(AgentTurn turn) => AgentProcessingTime.TerminalEvent(TurnEvents(turn.Id));
+ string? InputReceipt(ConversationReplyInput input)
+ {
+  if(input.Supplement)return "本轮补充";
+  var turn=input.Message;var parent=ConversationTurnMetadata.AppendedTo(turn)??ConversationTurnMetadata.ReceivedByTurn(turn);
+  if(parent is null)return null;
+  return ConversationTurnMetadata.InputReceived(turn)?"已纳入本轮请求":view!.Turns.Any(t=>t.Id==parent&&t.State=="running")?"等待本轮接收":"本轮未处理，可重新发送";
+ }
+ DateTime LastMessageTime(ConversationReplyBlock block)
+ {
+  var input=block.Inputs.Select(i=>i.Message.CreatedAt).DefaultIfEmpty(DateTime.MinValue).Max();
+  var reply=block.Reply is {} r?FinishTime(r.Last)?.CreatedAt??r.Last.CreatedAt:DateTime.MinValue;
+  return input>reply?input:reply;
+ }
+ RenderFragment TimeBreak(DateTime? previous,DateTime current) => @<text>
+     @if(ConversationTimeDisplay.StartsGroup(previous,current)){
+         <div class="chat-time-break"><time datetime="@ConversationTimeDisplay.Utc(current).ToString("O")">@ConversationTimeDisplay.Relative(current,DateTime.UtcNow,T,true)</time></div>
+     }
+ </text>;
+ // Saved and pending messages share the same header so acknowledgement does not move the icon.
+ RenderFragment MessageHeader(string author,DateTime created,string? delivery=null,string? receipt=null)=>@<div class="message-header">
+  <strong>@author</strong><small class="message-meta"><span aria-hidden="true">·</span><span class="message-time"><ConversationTimestamp At="created"/>
+   @if(delivery is not null){<span class="message-delivery @(delivery=="已发送"?"is-sent":delivery=="未确认发送"?"is-unconfirmed":"")" role="img" title="@T[delivery]" aria-label="@T[delivery]">
+    @if(delivery is "发送中…" or "等待发送"){<BusySpinner/>}
+    else if(delivery=="已发送"){<svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m5 12 4 4L19 6"/></svg>}
+    else{<Icon Name="warning"/>}
+   </span>}
+  </span>@if(receipt is not null){<span>· @T[receipt]</span>}</small>
+ </div>;
+ IReadOnlyList<ConversationOutbox.Message> PendingMessages=>Id.HasValue&&view is not null?Outbox.For(Id.Value,view.ViewerId):[];
+ void ReconcilePending(){if(view is not null)Outbox.Reconcile(view.Conversation.Id,view.ViewerId,view.Turns.Select(t=>t.Id));}
+ async void OutboxChanged(){try{if(!disposed)await InvokeAsync(()=>{if(!disposed)StateHasChanged();});}catch(ObjectDisposedException){}}
+ async void GroupNoticeChanged(Guid conversation){try{if(!disposed&&Id==conversation)await InvokeAsync(()=>{if(!disposed&&Id==conversation)StateHasChanged();});}catch(ObjectDisposedException){}}
+ // 回执只填补"消息已保存到回合可见"之间的空窗；回合出现后由正式进度行接管。
+ GroupReplyNotice? GroupNoticeVisible()
+ {
+  if(!IsGroup||IsArchived||!Id.HasValue)return null;
+  var notice=Runs.Notice(Id.Value);if(notice is null)return null;
+  if(notice.Phase==GroupReplyPhase.Unavailable&&(availability?.Ready==true||view?.Turns.Count==0))return null;
+  if(notice.TurnId is Guid turn&&view?.Turns.Any(t=>t.Id==turn)==true)return null;
+  return notice;
+ }
+ string GroupNoticeText(GroupReplyNotice notice)=>notice.Phase switch
+ {
+  GroupReplyPhase.Unavailable=>T["小易暂时不可用，请稍后重试。"],
+  GroupReplyPhase.Queued=>T["排队中，等上一轮结束…"],
+  GroupReplyPhase.Started=>T["已收到，正在准备回复…"],
+  _=>notice.Mentioned?T["已收到，正在准备回复…"]:T["已收到，先看看要不要接话…"]
+ };
+ async Task Send(ConversationComposerSubmission submission)
+ {
+  if(!Id.HasValue||view is null||busy&&!Runs.CanAppend(Id.Value,view.ViewerId,IsGroup))return;sendError=null;
+  var pending=Outbox.Add(Id.Value,view.ViewerId,view.Members.FirstOrDefault(m=>m.Id==view.ViewerId)?.Name??"",IsGroup,submission,composer?.DetachFiles()??[]);
+  Outbox.Schedule(pending,SubmitPending);
+  if(composer is not null)await composer.MarkSent();
+  StateHasChanged();
+ }
+ Task RetrySend(ConversationOutbox.Message pending)
+ {
+  if(!busy)Outbox.Retry(pending);return Task.CompletedTask;
+ }
+ Task SubmitPending(ConversationOutbox.Message pending,CancellationToken token)
+  =>Outbox.DeliverAsync(pending,Agent,Runs,()=>CurrentUser.IdentityAsync(),token);
+ async Task Confirm(AgentProposal p)
+ {
+  if(busy||Processing)return;
+  // 卡片可能是断线前渲染的旧快照：按本地时钟先拦一次，不发送必然失败的确认。
+  if(p.ExpiresAt<=DateTime.UtcNow){error=T["提案已过期，重新核对后再确认。"];success=null;StateHasChanged();return;}
+  busy=true;error=success=null;confirmingProposal=p.Id;confirmationErrors.Remove(p.Id);var id=p.ConversationId;
+  try{await Runs.ConfirmAsync(await CurrentUser.IdentityAsync(),p);if(!disposed&&Id==id)await Load();}
+  catch(Exception ex)when(ex is not OutOfMemoryException){if(!disposed&&Id==id)confirmationErrors[p.Id]=ex is RuleViolation?ex.Message:T["本次请求未完成"];}
+  finally{busy=false;confirmingProposal=null;if(!disposed&&Id==id)StateHasChanged();}
+ }
+ async Task ChangeConfirmationMode(string mode)
+ {
+  if(busy||Processing||!Id.HasValue||view is null||view.Conversation.ConfirmationMode==mode)return;var id=Id.Value;busy=true;sendError=null;confirmationVersion++;
+  try{await Agent.SetConfirmationModeAsync(id,mode);if(!disposed&&Id==id&&view is not null)view.Conversation.ConfirmationMode=mode;}
+  catch(Exception ex)when(ex is not OutOfMemoryException){if(!disposed&&Id==id)sendError=ex is RuleViolation?ex.Message:T["确认方式保存失败，请重试。"];}
+  finally{confirmationVersion++;busy=false;}
+ }
+ bool ProposalBusy(AgentProposal p)=>busy||Processing||IsArchived||view is null||view.Turns.Any(t=>t.State=="running");
+ bool ProposalRecheckBusy(AgentProposal p)=>ProposalBusy(p)||IsGroup&&p.RequestedBy!=view!.ViewerId&&p.ExecutorUserId!=view.ViewerId;
+ async Task Recheck(AgentProposal p)
+ {
+  if(ProposalBusy(p))return;busy=true;error=success=null;confirmationErrors.Remove(p.Id);var id=p.ConversationId;
+  try{await Runs.RecheckProposalAsync(await CurrentUser.IdentityAsync(),p);if(!disposed&&Id==id)await Load();}
+  catch(Exception ex)when(ex is not OutOfMemoryException){if(!disposed&&Id==id)confirmationErrors[p.Id]=ex is RuleViolation?ex.Message:T["本次请求未完成"];}
+  finally{busy=false;if(!disposed&&Id==id)StateHasChanged();}
+ }
+ async Task StopRun(){if(!Id.HasValue)return;var id=Id.Value;try{var paused=Outbox.PauseAsync(id,view!.ViewerId);await Runs.StopAsync(await CurrentUser.IdentityAsync(),id);await paused;if(!disposed&&Id==id)await Load();}catch(RuleViolation ex){if(!disposed&&Id==id)sendError=ex.Message;}}
+
+ async Task Cancel(AgentProposal p){busy=true;error=success=null;try{await Runs.CancelProposalAsync(await CurrentUser.IdentityAsync(),p);await Load();success="提案已取消，没有保存业务单据。";}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}}
+ public override void Dispose(){base.Dispose();disposed=true;polling.Cancel();polling.Dispose();Runs.Progress-=ObserveProgress;Runs.GroupChanged-=GroupNoticeChanged;Outbox.Changed-=OutboxChanged;}
+}

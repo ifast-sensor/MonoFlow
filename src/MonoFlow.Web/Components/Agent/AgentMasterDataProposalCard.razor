@@ -1,0 +1,35 @@
+@using System.Text.Json
+<section class="panel master-proposal proposal-card agent-proposal-card">
+ <div class="panel-head"><h2>@T[Proposal.Kind switch{"customer"=>"新增客户","category"=>"新建分类",_=>"新增产品"}]</h2><span class="tag">@T[AgentProposalPresentation.State(Proposal,"已保存")]</span></div>
+ <div class="panel-body">
+ @if(Proposal.Kind=="customer"){
+  var d=JsonSerializer.Deserialize<SalesCustomerPreview>(Proposal.PreviewJson)!;
+  <div class="master-identity"><h3>@d.Name</h3><span class="master-code">@T["客户编码"] · @d.Code</span></div>
+  <dl class="master-details">
+   <div><dt>@T["客户类型"]</dt><dd>@T[d.CustomerType]</dd></div>
+   <div><dt>@T["联系人"]</dt><dd>@Empty(d.ContactName)</dd></div><div><dt>@T["电话"]</dt><dd>@Empty(d.Phone)</dd></div><div><dt>@T["邮箱"]</dt><dd>@Empty(d.Email)</dd></div><div><dt>@T["税号"]</dt><dd>@Empty(d.TaxNo)</dd></div>@if(new[]{d.AccountName,d.BankName,d.BankAccount,d.BankCode}.Any(v=>!string.IsNullOrWhiteSpace(v))){<div><dt>@T["账户名称"]</dt><dd>@Empty(d.AccountName)</dd></div><div><dt>@T["开户银行"]</dt><dd>@Empty(d.BankName)</dd></div><div><dt>@T["银行账号"]</dt><dd>@Empty(d.BankAccount)</dd></div><div><dt>@T["银行行号"]</dt><dd>@Empty(d.BankCode)</dd></div>}<div class="wide"><dt>@T["公司地址"]</dt><dd>@Empty(d.Address)</dd></div>
+  </dl>
+ }else if(Proposal.Kind=="category"){
+  var d=JsonSerializer.Deserialize<ProductCategoryPreview>(Proposal.PreviewJson)!;
+  <div class="master-identity"><h3>@d.Name</h3></div>
+  <dl class="master-details"><div><dt>@T["上级分类"]</dt><dd>@(d.ParentId.HasValue?d.ParentName:T["无上级分类"])</dd></div></dl>
+ }else{
+  var d=JsonSerializer.Deserialize<SalesProductPreview>(Proposal.PreviewJson)!;
+  <div class="master-identity"><h3>@d.Name</h3><span class="master-code">@T["产品编码"] · @d.Code</span></div>
+  <dl class="master-details">
+   <div><dt>@T["产品分类"]</dt><dd>@d.CategoryName</dd></div><div><dt>@T["单位"]</dt><dd>@T[d.Unit]</dd></div>
+   @if(d.Tags.Length>0){<div class="wide"><dt>@T["标签"]</dt><dd><ProductTagList Tags="d.Tags"/></dd></div>}
+   <div><dt>@T["厂商／品牌"]</dt><dd>@(d.Brand.Length>0?d.Brand:T["未填写"])</dd></div><div><dt>@T["SKU 编码"]</dt><dd>@d.SkuCode</dd></div><div><dt>@T["销售价格（含税）"]</dt><dd>@((d.UnitPrice.HasValue||d.GrossUnitPrice.HasValue)?T.Price(PricingCalculator.InclusiveUnitPrice(d.GrossUnitPrice,d.UnitPrice,d.TaxRate)):T["暂不设置销售价格"]) @if(d.TaxRate is decimal rate){<small>@T["税率"] @BusinessNumberFormatter.Quantity(rate)%</small>}</dd></div>
+  </dl>
+ }
+ @if(ShowControls&&AgentProposalPresentation.CanReview(Proposal)){
+  <div class="master-confirm"><AgentReviewControls ApprovalReady="Proposal.ApprovalReady" ReviewKey="@(Proposal.Id+"/"+Proposal.Hash)" Busy="Busy" ReviewText='@T["我已核对以上信息"]' ConfirmText='@T["确认保存"]' Confirmed="Confirmed" Cancelled="Cancelled"/></div>
+ }else if(ShowControls&&Proposal.State=="confirmed"){<div class="actions"><a class="button" href="@ResultUrl">@T["查看资料 →"]</a></div>}
+ </div>
+</section>
+@code{
+ [Parameter,EditorRequired]public AgentProposal Proposal{get;set;}=null!;[Parameter]public bool Busy{get;set;}[Parameter]public bool ShowControls{get;set;}=true;[Parameter]public EventCallback Confirmed{get;set;}[Parameter]public EventCallback Cancelled{get;set;}
+ protected override void OnParametersSet(){}
+ string ResultUrl=>Proposal.Kind=="category"?"/products/categories":$"/{(Proposal.Kind=="customer"?"customers":"products")}/{Proposal.ResultId}";
+ string Empty(string s)=>string.IsNullOrEmpty(s)?T["未填写"]:s;
+}

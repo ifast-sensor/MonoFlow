@@ -1,0 +1,34 @@
+@using System.Text.Json
+<section class="panel proposal-card agent-proposal-card">
+ <div class="panel-head"><h3>@T[AgentProposalPresentation.Action(Proposal)]</h3><span class="tag">@T[AgentProposalPresentation.State(Proposal)]</span></div>
+ <div class="panel-body">
+ @if(copy is not null){
+  <p><strong>@copy.SourceNumber · @copy.CustomerName</strong></p>
+  <p>@T[AgentProposalPresentation.Kind(copy.Kind)] · @T["明细"] @copy.LineCount</p>
+  @if(copy.Gross is decimal gross){<p>@T["含税合计"] ¥@SalesUi.Money(gross)</p>}
+  @if(copy.ValidUntil is DateOnly until){<p>@T["报价有效期"] @until.ToString("yyyy-MM-dd")</p>}
+ }else if(deletion is not null){
+  @foreach(var item in deletion.Items.Cast<JsonElement>()){
+   <p><strong>@Field(item,"label")</strong> · @T[Field(item,"action")] @Field(item,"explanation") @Field(item,"reason")</p>
+  }
+  <p>@T["原因"] · @deletion.Reason</p>
+ }
+ @if(ShowControls&&AgentProposalPresentation.CanReview(Proposal)){
+  <AgentReviewControls ApprovalReady="Proposal.ApprovalReady" ReviewKey="@(Proposal.Id+"/"+Proposal.Hash)" Busy="Busy" ReviewText='@T["我已核对以上信息"]' ConfirmText='@T["确认保存"]' Confirmed="Confirmed" Cancelled="Cancelled"/>
+ }
+ </div>
+</section>
+@code{
+ [Parameter,EditorRequired] public AgentProposal Proposal{get;set;}=null!;
+ [Parameter] public bool Busy{get;set;}
+ [Parameter] public bool ShowControls{get;set;}=true;
+ [Parameter] public EventCallback Confirmed{get;set;}
+ [Parameter] public EventCallback Cancelled{get;set;}
+ AgentCopyPreview? copy;
+ AgentDeletePreview? deletion;
+ protected override void OnParametersSet(){
+  copy=Proposal.Operation=="copy"?JsonSerializer.Deserialize<AgentCopyPreview>(Proposal.PreviewJson):null;
+  deletion=Proposal.Operation=="records"?JsonSerializer.Deserialize<AgentDeletePreview>(Proposal.PreviewJson):null;
+ }
+ static string Field(JsonElement item,string name)=>item.TryGetProperty(name,out var value)?value.ToString():"";
+}

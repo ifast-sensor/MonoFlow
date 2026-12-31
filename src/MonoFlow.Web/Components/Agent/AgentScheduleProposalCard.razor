@@ -1,0 +1,10 @@
+@using System.Text.Json
+<section class="panel agent-proposal-card"><div class="panel-head"><h2>@T["自动化任务"]</h2><span class="tag">@T[AgentProposalPresentation.State(Proposal,"已保存")]</span></div><div class="panel-body">
+@if(Proposal.Operation=="action"){var p=JsonSerializer.Deserialize<AgentScheduleActionPreview>(Proposal.PreviewJson)!;<p><strong>@p.Name</strong> · @T[p.Action.Action switch{"pause"=>"暂停","resume"=>"启用","run"=>"立即执行",_=>"删除"}]</p>}
+else{<AgentScheduleDetails Draft="@(JsonSerializer.Deserialize<AgentSchedulePreview>(Proposal.PreviewJson)!.Draft)"/>}
+@if(ShowControls&&AgentProposalPresentation.CanReview(Proposal)){<AgentReviewControls ReviewKey="@(Proposal.Id+"/"+Proposal.Hash)" ReviewText='@T["我已核对任务、时间和处理方式"]' ConfirmText='@T["确认安排"]' ApprovalReady="Proposal.ApprovalReady" Busy="Busy" Confirmed="Confirmed" Cancelled="Cancelled"/>}
+@if(ShowControls&&Proposal.State=="confirmed"){<a class="button" href="scheduled-tasks">@T["查看自动化任务"]</a>}
+</div></section>
+@code{
+ [Parameter,EditorRequired]public AgentProposal Proposal{get;set;}=null!;[Parameter]public bool Busy{get;set;}[Parameter]public bool ShowControls{get;set;}=true;[Parameter]public EventCallback Confirmed{get;set;}[Parameter]public EventCallback Cancelled{get;set;}
+}

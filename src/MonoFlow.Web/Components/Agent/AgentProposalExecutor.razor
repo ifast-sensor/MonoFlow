@@ -1,0 +1,9 @@
+<div><small>@T[SharedPending?"确认方式":Label]</small><span>@(SharedPending?T[NewOwner?"任一有权限成员确认，并成为负责人":"任一有权限成员确认"]:Name)</span></div>
+@code{
+ [CascadingParameter(Name="GroupProposal")]public bool Group{get;set;}
+ [Parameter,EditorRequired]public AgentProposal Proposal{get;set;}=null!;
+ [Parameter]public string Name{get;set;}="";
+ [Parameter]public string Label{get;set;}="本次确认人";
+ [Parameter]public bool NewOwner{get;set;}
+ bool SharedPending=>Group&&Proposal.State is "pending" or "superseded";
+}

@@ -1,0 +1,12 @@
+@inject AgentScheduledTaskService Schedules
+@inject BusinessInboxService Inbox
+@implements IAsyncDisposable
+@if(count>0){<span class="tag automation-badge" aria-label='@T.Format("{0} 条待查看",count)'>@count</span>}
+@code{
+ long count;readonly CancellationTokenSource stop=new();Task? poll;
+ protected override async Task OnInitializedAsync(){Inbox.Changed+=Changed;await Load();poll=Poll();}
+ async Task Load(){try{count=(await Schedules.RunsAsync(new(){PageSize=1})).Total;}catch(RuleViolation){count=0;}}
+ void Changed()=>_ = InvokeAsync(async()=>{await Load();StateHasChanged();});
+ async Task Poll(){try{using var timer=new PeriodicTimer(TimeSpan.FromMinutes(1));while(await timer.WaitForNextTickAsync(stop.Token))await InvokeAsync(async()=>{await Load();StateHasChanged();});}catch(OperationCanceledException){}}
+ public async ValueTask DisposeAsync(){Inbox.Changed-=Changed;stop.Cancel();if(poll is not null)await poll;stop.Dispose();base.Dispose();}
+}

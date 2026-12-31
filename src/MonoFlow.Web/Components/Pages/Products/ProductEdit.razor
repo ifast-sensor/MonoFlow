@@ -1,0 +1,25 @@
+@page "/products/new"
+@page "/products/{Id:guid}"
+@attribute [Authorize]
+@inject WorkspaceService Service
+@inject NavigationManager Navigation
+@inject OperationNotices Notices
+@if(!Embedded){<PageTitle>@T["产品与服务资料 | 易单"]</PageTitle><div class="heading"><div><h1>@(Id is null?T["新建产品或服务"]:model.Name)</h1>@if(Id is not null){<p class="muted">@T["产品编码"] · @model.Code</p>}</div><a class="button" href="products">@T["返回列表"]</a></div>}
+<InternalTabs Busy="busy" Enabled="@(!Embedded)">
+<Feedback Error="@error" Success="@success" Busy="busy"/>
+
+@if(ready){<EditForm @onchange="StateHasChanged" id="@FormId" Model="model" OnSubmit="Save" FormName="product"><fieldset disabled="@(!canWrite||busy)"><section class="panel"><div class="panel-head"><h2>@T["产品与服务资料"]</h2><label class="check"><InputCheckbox @bind-Value="model.Active"/>@T["启用"]</label></div><div class="panel-body form-grid"><label>@T["名称"]<input @bind="model.Name" @bind:event="oninput" maxlength="120"/></label><label>@T["类型"]<InputSelect @bind-Value="model.Kind"><option value="goods">@T["实物"]</option><option value="service">@T["服务"]</option></InputSelect></label><label>@T["分类"]<InputSelect @bind-Value="model.CategoryId"><option value="@Guid.Empty">@T["请选择分类"]</option>@foreach(var c in categories){<option value="@c.Id">@c.Name @(c.Active?"":T["（停用）"])</option>}</InputSelect></label><ProductTagEditor @key="model.Id" @ref="tagEditor" @bind-Value="model.Tags"/><label>@T["单位"]<InputSelect @bind-Value="model.Unit">@foreach(var u in ProductUnits.All){<option value="@u">@T[u]</option>}</InputSelect></label>@if(model.Kind==ProductKinds.Goods){<div><ProductBrandSelect Items="brands" @bind-Value="model.BrandId" Label="默认厂商／品牌"/>@if(canWrite){<button type="button" class="button" @onclick="()=>brandEditor=new()">@T["新增厂商／品牌"]</button>}</div>}<label class="wide">@T["说明"]<textarea @bind="model.Description" rows="3" maxlength="4000" @bind:event="oninput"></textarea></label><label>@T["产品编码（选填）"]<input @bind="model.Code" @bind:event="oninput" maxlength="60" placeholder="@T["留空自动生成"]"/></label><label class="check wide"><InputCheckbox @bind-Value="model.FulfillmentBlocked"/>@T["停止已有订单履约"]</label></div></section>@if(canWrite&&!Embedded){<FormSaveBar Dirty="FormDirty" Busy="busy"><button class="button primary" type="submit">@T["保存"]</button></FormSaveBar>}</fieldset></EditForm>}
+
+</InternalTabs>
+@if(brandEditor is not null){<EditDrawer @ref="brandDrawer" Title="新增厂商／品牌" IsBusy="()=>brandBusy" HasUnsavedChanges="()=>brandEditor.Name.Length>0||!brandEditor.Active||brandEditor.Default" Closed="()=>brandEditor=null"><ChildContent><Feedback Error="@brandError"/><BrandEditor Model="brandEditor" Busy="brandBusy" Saved="SaveBrand" Cancelled="()=>brandDrawer!.RequestClose()"/></ChildContent></EditDrawer>}
+@code{
+EditDrawer? brandDrawer;IReadOnlyList<ProductBrand> brands=[];ProductBrand? brandEditor;bool brandBusy;string? brandError;
+async Task SaveBrand(){if(brandBusy||brandEditor is null)return;brandBusy=true;brandError=null;try{model.BrandId=await Service.SaveProductBrandAsync(brandEditor);brands=await Service.ProductBrandsAsync();brandEditor=null;}catch(RuleViolation ex){brandError=ex.Message;}finally{brandBusy=false;}}
+string savedForm="";
+string FormFingerprint()=>System.Text.Json.JsonSerializer.Serialize(model);
+bool FormDirty=>Id is null||savedForm!=FormFingerprint()||tagEditor?.HasPendingText==true;
+[Parameter]public bool Embedded{get;set;}[Parameter]public string? FormId{get;set;}[Parameter]public EventCallback<Guid> Saved{get;set;}[Parameter]public EventCallback StateChanged{get;set;}public bool Busy=>busy;public bool Dirty=>ready&&savedForm!=FormFingerprint()||tagEditor?.HasPendingText==true;public bool CanSave=>ready&&canWrite;bool initialized;Guid? loadedId;[Parameter]public Guid? Id{get;set;}ProductTagEditor? tagEditor;Product model=new();IReadOnlyList<Category> categories=[];string? error,success;bool ready,canWrite,busy;
+protected override async Task OnParametersSetAsync(){if(Embedded&&initialized&&loadedId==Id)return;initialized=true;loadedId=Id;ready=false;error=success=null;try{var actor=await Service.MeAsync();actor.Require("product.view");if(Id is null)actor.Require("product.write");canWrite=actor.Has("product.write");categories=await Service.CategoriesAsync();brands=await Service.ProductBrandsAsync();model=Id is null?await Service.NewProductAsync():await Service.ProductAsync(Id.Value);savedForm=FormFingerprint();ready=true;}catch(RuleViolation ex){error=ex.Message;}finally{await StateChanged.InvokeAsync();}}
+async Task Save(){if(busy||tagEditor is not null&&!await tagEditor.CommitAsync())return;busy=true;await StateChanged.InvokeAsync();error=success=null;try{var id=await Service.SaveProductAsync(model);if(Embedded){await Saved.InvokeAsync(id);Notices.Show("产品已保存");return;}if(Id is null){Notices.Show("产品已保存");Navigation.NavigateTo($"products/{id}");}else{model=await Service.ProductAsync(id);savedForm=FormFingerprint();success="产品已保存";}}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;await StateChanged.InvokeAsync();}}
+
+}

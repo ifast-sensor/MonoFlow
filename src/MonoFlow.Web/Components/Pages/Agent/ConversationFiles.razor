@@ -1,0 +1,67 @@
+@page "/xiaoyi/{Id:guid}/files"
+@attribute [Authorize]
+@inject ConversationAttachmentService Files
+@inject ConversationAssociationService Associations
+@inject AgentService Agent
+<PageTitle>@T["会话附件"]</PageTitle>
+<div class="heading"><h1>@T["会话附件与成员记录"]</h1><a class="button" href="xiaoyi/@Id">@T["返回小易"]</a></div><Feedback Error="@error" Success="@success" Busy="busy"/>
+@if(ready){<section class="panel"><div class="panel-head"><h2>@T["关联业务对象"]</h2></div><div class="panel-body"><p>@T["关联不会共享权限，也不会触发小易处理或读取附件；成员仍须有业务查看权限。"]</p>@foreach(var link in links){<p>@if(link.Accessible){<a href="@link.Url">@link.Number</a>}else{<span>@T["关联对象不在当前授权范围内"]</span>}</p>}
+@if(moreLinks){<button type="button" class="button" disabled="@(busy||loadingLinks)" @onclick="LoadMoreLinks">@T["加载更多"]</button>}
+<fieldset disabled="@(busy||archived)"><label>@T["对象类型"]<select aria-label='@T["对象类型"]' @bind="kind"><option value="quotation">@T["报价单"]</option><option value="order">@T["订单"]</option><option value="contract">@T["合同"]</option><option value="shipment">@T["发货单"]</option></select></label><label>@T["单号或客户"]<input @bind="search" maxlength="100"/></label><button class="button" @onclick="Search">@T["查找"]</button><label>@T["业务对象"]<select aria-label='@T["业务对象"]' @bind="resource"><option value="">@T["请选择单据"]</option>@foreach(var c in choices.Where(c=>c.Kind==kind)){<option value="@c.ResourceId">@c.Number</option>}</select></label><button class="button" @onclick="Bind">@T["关联对象"]</button></fieldset></div></section><section class="panel"><div class="panel-body"><p>@T["附件仅对上传时已在、目前仍在会话的成员可见；不自动入库或作为业务凭证。"]</p><p class="muted">@T["支持 PDF、图片、UTF-8 文本、DOCX、XLSX，每件最多 50 MB。发消息后小易按需读取共同可见的文件；上传不创建单据。"]</p>@if(!archived){<ConversationFileUpload ConversationId="Id" Uploaded="Load"/>}else{<p class="muted">@T["会话已归档，请恢复后继续。"]</p>}<div class="table-wrap"><table><thead><tr><th>@T["文件名"]</th><th>@T["上传人"]</th><th class="right">@T["大小"]</th><th>@T["时间"]</th></tr></thead><tbody>@foreach(var file in files){<tr><td class="text-cell">@if(ImageContent.IsInline(file.ContentType)){<a class="conversation-file-image" href="@($"/files/conversation/{file.Id}")" target="_blank" rel="noopener"><img src="@($"/files/conversation/{file.Id}/inline")" loading="lazy" alt="@file.Name"/></a>}<FileDownload Url="@($"files/conversation/{file.Id}")" Label="@file.Name" CssClass="text-link"/></td><td class="nowrap">@file.Author</td><td class="right nowrap">@file.Size.ToString("N0") B</td><td class="nowrap">@file.CreatedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm")</td></tr>}</tbody></table></div>
+@if(nextBeforeSequence.HasValue){<button type="button" class="button" disabled="@(loadingMore||busy)" @onclick="LoadMore">@T["加载更多"]</button>}
+</div></section><section class="panel"><div class="panel-head"><h2>@T["成员与附件记录"]</h2></div><div class="panel-body">@foreach(var e in events){<p>@e.CreatedAt.ToLocalTime().ToString("MM-dd HH:mm") · @e.ActorName · @T[Label(e.Kind)] @e.SubjectName</p>}</div></section>}
+@code{
+ [Parameter]public Guid Id{get;set;}bool ready,busy,archived;string? error,success;string kind="order",resource="",search="";IReadOnlyList<ConversationAssociation> choices=[];IReadOnlyList<ConversationAssociation> links=[];IReadOnlyList<ConversationFile> files=[];IReadOnlyList<ConversationEvent> events=[];
+ long? nextBeforeSequence;
+ const int LinkPageSize=25;
+ bool loadingMore,loadingLinks,moreLinks;
+ int loadVersion;
+ protected override async Task OnParametersSetAsync()=>await Load();
+ async Task Load()
+ {
+  var version=++loadVersion;
+  var id=Id;
+  ready=loadingMore=loadingLinks=moreLinks=false;files=[];events=[];nextBeforeSequence=null;error=null;
+  try
+  {
+   var isArchived=await Agent.IsArchivedAsync(id);
+   var associations=await Associations.GetAsync(id,limit:LinkPageSize+1);
+   var page=await Files.ListPageAsync(id);
+   var records=await Files.EventsAsync(id);
+   if(version!=loadVersion)return;
+   archived=isArchived;links=associations.Take(LinkPageSize).ToArray();moreLinks=associations.Count>LinkPageSize;files=page.Items;nextBeforeSequence=page.NextBeforeSequence;events=records;ready=true;
+  }
+  catch(RuleViolation ex){if(version==loadVersion)error=ex.Message;}
+ }
+ async Task LoadMoreLinks()
+ {
+  if(loadingLinks||!moreLinks)return;
+  var version=loadVersion;
+  loadingLinks=true;error=null;
+  try
+  {
+   var rows=await Associations.GetAsync(Id,links[^1].Sequence,LinkPageSize+1);
+   if(version!=loadVersion)return;
+   links=[..links,..rows.Take(LinkPageSize)];moreLinks=rows.Count>LinkPageSize;
+  }
+  catch(RuleViolation ex){if(version==loadVersion)error=ex.Message;}
+  finally{if(version==loadVersion)loadingLinks=false;}
+ }
+ async Task LoadMore()
+ {
+  if(loadingMore||nextBeforeSequence is not long cursor)return;
+  var version=loadVersion;
+  loadingMore=true;error=null;
+  try
+  {
+   var page=await Files.ListPageAsync(Id,cursor);
+   if(version!=loadVersion)return;
+   files=[..files,..page.Items];nextBeforeSequence=page.NextBeforeSequence;
+  }
+  catch(RuleViolation ex){if(version==loadVersion)error=ex.Message;}
+  finally{if(version==loadVersion)loadingMore=false;}
+ }
+ async Task Search(){error=null;try{choices=await Associations.SearchAsync(kind,search);resource="";}catch(RuleViolation ex){error=ex.Message;choices=[];}}
+ async Task Bind(){if(busy)return;busy=true;error=success=null;try{if(!Guid.TryParse(resource,out var id))throw new RuleViolation("请输入有效对象标识。");await Associations.BindAsync(Id,kind,id,Guid.NewGuid());await Load();resource="";success="对象已关联，成员权限保持原有范围。";}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}}
+ static string Label(string kind)=>kind switch{"file_rename"=>"重命名文件","join"=>"成员加入","invite"=>"邀请成员","leave"=>"成员退出或移除","transfer"=>"移交群主","close"=>"解散群聊",_=>"上传附件"};
+}

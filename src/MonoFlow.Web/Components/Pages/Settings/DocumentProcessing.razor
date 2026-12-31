@@ -1,0 +1,71 @@
+@page "/system/document-processing"
+@attribute [Authorize]
+@inject WorkspaceService Workspace
+@using MonoFlow.Web.Components.Settings
+@inject DocumentResourceSettingsService Settings
+@inject IDocumentResourceRuntime Runtime
+@inject ILogger<DocumentProcessing> Logger
+<WorkspacePageTitle/>
+<div class="heading"><div><h1>@T["系统设置"]</h1><p>@T["控制资料解析和本地向量计算，给日常操作留出资源。"]</p></div></div>
+<InternalTabs Busy="busy"><div class="system-settings">
+<SystemTasksPanel/>
+<Feedback Error="@error" Success="@success" Busy="busy"/>
+@if(saved is not null){
+<div class="settings-cards settings-processing">
+<section class="panel">
+ <div class="panel-head"><h2>@T["服务器与生效状态"]</h2><button class="button" disabled="@busy" @onclick="Refresh">@T["刷新"]</button></div>
+ <div class="panel-body">
+  <p>@T.Format("当前服务可用：{0} 个逻辑 CPU，运行时内存预算 {1} GiB。",Runtime.Hardware.CpuCores,Runtime.Hardware.MemoryGiB.ToString("F1"))</p>
+  <p class="muted">@T["内存预算受容器和进程限制，不代表剩余内存；需为数据库、附件等服务预留空间。"]</p>
+  <p><span class="tag">@T[saved.Revision==0?"使用本机默认建议":saved.SameValues(Runtime.Configured)?"保存值已生效":"已保存，待重启生效"]</span></p>
+  <p>@T.Format("当前生效：PDF/OCR 并行 {0}，OCR 线程 {1}，向量线程 {2}，后台工作比例 {3}%。",Runtime.Effective.PdfProcesses,Runtime.Effective.OcrThreads,Runtime.Effective.EmbeddingThreads,Runtime.Effective.BackgroundPercent)</p>
+  @if(!Runtime.Configured.SameValues(Runtime.Effective)){<p class="muted">@T["部分参数已按可用核数降低，服务器缩容后请重新核对。"]</p>}
+  @if(Runtime.Hardware.MemoryGiB<8){<p class="muted">@T["内存预算不足 8 GiB，建议单路解析、单线程向量计算。数据库同机或扫描件较多时优先扩容；低并发仍可能内存不足。"]</p>}
+ </div>
+</section>
+<section class="panel">
+ <div class="panel-head"><h2>@T["处理资源"]</h2></div>
+ <form class="panel-body" @onsubmit="Save" @onsubmit:preventDefault><fieldset disabled="@busy">
+  <div class="form-grid settings-resource-fields">
+   <label>@T["PDF/OCR 并行任务数"]<input type="number" min="1" max="4" required @bind="pdf"/><small class="muted">@T["1～4，知识库、附件读取和页图共用。建议从 1 开始，调高会增加内存占用。"]</small></label>
+   <label>@T["每个 OCR 任务的线程数"]<input type="number" min="1" max="4" required @bind="ocr"/><small class="muted">@T["1～4，仅影响扫描件识字。从 1 开始，勿同时调高任务数和线程数。"]</small></label>
+   <label>@T["向量计算线程数"]<input type="number" min="1" max="8" required @bind="embedding"/><small class="muted">@T["1～8；2 核用 1，4 核以上先用 2。向量推理逐次运行，检索优先。"]</small></label>
+   <label>@T["后台向量工作比例（%）"]<input type="number" min="20" max="100" required @bind="percent"/><small class="muted">@T["20～100。50 表示工作、休息各半，100 表示不休息；不是 CPU 使用率上限。"]</small></label>
+  </div>
+  <p class="muted">@T["工作比例为调度目标，单次休息最多 30 秒；实际耗时还受排队、读文件和模型加载影响。"]</p>
+  @if(pdf*ocr+embedding>Runtime.Hardware.CpuCores){<p class="muted">@T["当前配置可能争用 CPU。页面变慢时先降后台比例，再降并行数或向量线程。"]</p>}
+  @if(pdf>DocumentResourcePolicy.Recommend(Runtime.Hardware).PdfProcesses){<p class="muted">@T["并行数高于本机建议。请观察内存、耗时和页面响应后逐档调整。"]</p>}
+  <details class="settings-help"><summary>@T["公平调度说明"]</summary>
+  <p class="muted">@T["知识库按用户轮转，每轮最多两页；后台比例同时用于知识库和业务索引。"]</p>
+  <p class="muted">@T["解析、分块、附件读取和向量计算默认按用户轮转。每个资源队列中，每用户最多运行 1 项、等待 4 项；全队列最多等待 32 项。"]</p>
+  <p class="muted">@T["向量每轮处理一个片段；有后台等待时，检索最多连续优先 4 次。Office 读取和分块按文件轮转，不打断进行中的任务。"]</p>
+  </details>
+  <p class="muted">@T["保存后重启生效，当前任务不变；填入建议值后仍需保存。"]</p>
+  <div class="actions"><button class="button primary" type="submit">@T["保存配置"]</button><button class="button" type="button" @onclick="Recommend">@T["填入本机建议值"]</button></div>
+ </fieldset></form>
+</section>
+<details class="panel settings-wide settings-fold">
+ <summary class="panel-head">@T["怎样调整参数"]</summary>
+ <div class="panel-body">
+  <div class="table-wrap"><table><thead><tr><th>@T["服务器参考配置"]</th><th>@T["PDF/OCR 并行"]</th><th>@T["OCR 线程"]</th><th>@T["向量线程"]</th><th>@T["后台比例"]</th></tr></thead><tbody>
+   <tr><td>@T["2 核 / 4 GiB（内存紧张时优先扩容）"]</td><td>1</td><td>1</td><td>1</td><td>50%</td></tr>
+   <tr><td>@T["4 核 / 8 GiB"]</td><td>1</td><td>1</td><td>2</td><td>50%</td></tr>
+   <tr><td>@T["8 核 / 16 GiB 及以上"]</td><td>2</td><td>1</td><td>2</td><td>50%</td></tr>
+  </tbody></table></div>
+  <p class="muted">@T["仅作起步参考。核数、内存不匹配时选低档；数据库同机或多人使用时再降一档。"]</p>
+  <ul><li>@T["页面或检索慢：后台比例从 50 降到 30，仍慢则将并行数和向量线程降到 1。"]</li>
+  <li>@T["入库慢但资源空闲：后台比例从 50 调到 70，内存充足后可试并行 2。增加并行供不同用户同时处理。"]</li>
+  <li>@T["内存不足或进程被终止：PDF/OCR 并行降到 1，检查内存并考虑扩容，勿增加线程。"]</li></ul>
+ </div>
+</details>
+</div>
+}
+</div></InternalTabs>
+@code{
+ DocumentResourcePolicy? saved;int pdf=1,ocr=1,embedding=1,percent=50;bool busy;string? error,success;
+ protected override Task OnInitializedAsync()=>Refresh();
+ void Fill(DocumentResourcePolicy value){pdf=value.PdfProcesses;ocr=value.OcrThreads;embedding=value.EmbeddingThreads;percent=value.BackgroundPercent;}
+ void Recommend(){Fill(DocumentResourcePolicy.Recommend(Runtime.Hardware));success=null;}
+ async Task Refresh(){busy=true;error=success=null;try{if(!(await Workspace.MeAsync()).Has("system.setting"))return;saved=await Settings.GetAsync(Runtime.Hardware);Fill(saved);}catch(RuleViolation ex){saved=null;error=ex.Message;}catch(Exception ex){Logger.LogWarning(ex,"Could not read document resource settings");saved=null;error="文档处理配置暂时无法读取，请稍后刷新。";}finally{busy=false;}}
+ async Task Save(){if(saved is null)return;busy=true;error=success=null;try{await Settings.SaveAsync(new(pdf,ocr,embedding,percent,saved.Revision),Guid.NewGuid());saved=await Settings.GetAsync(Runtime.Hardware);Fill(saved);success=saved.SameValues(Runtime.Configured)?"配置已保存":"文档处理配置已保存，重启应用后生效。";}catch(RuleViolation ex){error=ex.Message;}catch(Exception ex){Logger.LogWarning(ex,"Could not save document resource settings");error="文档处理配置暂时无法保存，请刷新后重试。";}finally{busy=false;}}
+}

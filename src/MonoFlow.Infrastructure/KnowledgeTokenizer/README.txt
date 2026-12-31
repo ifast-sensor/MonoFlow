@@ -1,0 +1,2 @@
+Qwen3-Embedding-0.6B tokenizer assets. Source revision: 36a6d64df353f12d110c1622d9a565f448850559. Vocabulary SHA256 ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910; merges SHA256 8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5. These assets support token-budget splitting only; no embedding inference is included.
+Upstream model card: https://huggingface.co/Qwen/Qwen3-Embedding-0.6B (license metadata: Apache-2.0, verified 2026-09-30). See LICENSE.txt. Vocabulary and merges are unmodified.

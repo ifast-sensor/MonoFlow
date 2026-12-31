@@ -1,0 +1,15 @@
+@if(issues.Count>0)
+{
+ <details class="template-review-warnings" open>
+  <summary>@T.Format("校对提醒 {0} 项",issues.Count)</summary>
+  <ul>@foreach(var issue in issues){<li><span>@T.Format(issue.Message,issue.Arguments.Cast<object>().ToArray())</span>@if(OnSelect.HasDelegate){<button class="button" type="button" @onclick="()=>OnSelect.InvokeAsync(issue.Keys[0])">@T["查看位置"]</button>}</li>}</ul>
+ </details>
+}
+@code{
+ [Parameter,EditorRequired]public string Kind{get;set;}="";
+ [Parameter,EditorRequired]public TemplateStructure Structure{get;set;}=null!;
+ [Parameter,EditorRequired]public TemplateMapping Mapping{get;set;}=null!;
+ [Parameter]public EventCallback<string> OnSelect{get;set;}
+ IReadOnlyList<TemplateReviewIssue> issues=[];
+ protected override void OnParametersSet()=>issues=TemplateReviewDiagnostics.Inspect(Kind,Structure,Mapping);
+}

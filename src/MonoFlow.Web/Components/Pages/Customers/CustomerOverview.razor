@@ -1,0 +1,16 @@
+@page "/customers/{Id:guid}"
+@attribute [Authorize]
+@inject WorkspaceService Workspace
+@inject WorkspaceTabs Tabs
+@inject NavigationManager Navigation
+<PageTitle>@T["客户业务概览 | 易单"]</PageTitle>
+<div class="heading"><div><h1>@data?.Customer.Name</h1><p>@T["查看客户关联的业务记录与近期往来"]</p></div><a class="button" href="customers">@T["返回客户"]</a></div>
+<InternalTabs Busy="busy">
+    <Feedback Error="@error" Busy="busy"/>
+    @if(data is not null){<CustomerBusinessPanel Data="data" Internal="@(!actor!.IsCustomer)"/>}
+</InternalTabs>
+@code{
+    [Parameter] public Guid Id {get;set;}
+    CustomerBusinessOverview? data;Actor? actor;bool busy;string? error;
+    protected override async Task OnParametersSetAsync(){busy=true;error=null;data=null;try{actor=await Workspace.MeAsync();data=await Workspace.CustomerBusinessOverviewAsync(Id);Tabs.Title(WorkspaceTabs.Group(Navigation.ToBaseRelativePath(Navigation.Uri)).Key,data.Customer.Name);}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}}
+}

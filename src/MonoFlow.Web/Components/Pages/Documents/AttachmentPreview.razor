@@ -1,0 +1,28 @@
+@page "/attachments/{Id:guid}/preview"
+@attribute [Authorize]
+@inject AttachmentService Attachments
+<PageTitle>@(file?.Name??T["预览原件"])</PageTitle>
+<div class="heading"><h1>@(file?.Name??T["预览原件"])</h1></div>
+<Feedback Error="@error" Busy="loading"/>
+@if(file is not null&&format is not null){
+ <FilePreview @key="file.Id" Url="@($"/files/attachments/{file.Id}/preview")" Format="@format" BeforePrint="CheckAccess">
+  <Actions><FileDownload Url="@($"files/attachments/{file.Id}/download")" Label="下载原件"/></Actions>
+ </FilePreview>
+}
+@code {
+ [Parameter]public Guid Id{get;set;}
+ DocumentAttachment? file;string? format,error;bool loading;long generation;
+ protected override async Task OnParametersSetAsync()
+ {
+  var request=++generation;var id=Id;loading=true;file=null;format=null;error=null;
+  try
+  {
+   var result=await Attachments.DownloadAsync(id,false);
+   var kind=result.PreviewFormat??throw new RuleViolation("文件格式不支持预览。");
+   if(request==generation){file=result;format=kind;}
+  }
+  catch(RuleViolation ex){if(request==generation)error=ex.Message;}
+  finally{if(request==generation)loading=false;}
+ }
+ async Task CheckAccess(){if(file is not null)await Attachments.DownloadAsync(file.Id,false);}
+}

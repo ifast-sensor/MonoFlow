@@ -1,0 +1,173 @@
+@page "/shipments/new"
+@page "/shipments/{Id:guid}"
+@attribute [Authorize]
+@inject ShipmentService Shipments
+@inject LoanService Loans
+@inject DocumentActionService BusinessActions
+@inject AttachmentService Attachments
+@inject WorkspaceService Workspace
+@inject NavigationManager Navigation
+@inject OperationNotices Notices
+@inject WorkspaceDrafts Drafts
+@inject WorkspaceTabs Tabs
+@inject IJSRuntime JS
+<PageTitle>@T["发货单 | 易单"]</PageTitle><DocumentHeader Kind="shipment"><Title>@(shipment?.Number??T["新建发货"]) @if(shipment is not null){<span class="tag">@T[Shipment.StatusLabel(shipment.Status)]</span>}</Title><Metadata>@if(shipment?.BusinessTitle is {Length:>0} businessTitle){<strong>@businessTitle</strong><span> · </span>}@customerName @foreach(var src in SourceOrders){<a class="document-source" href="@DocumentNavigation.Link($"orders/{src.Id}?section=delivery",Navigation.ToBaseRelativePath(Navigation.Uri))">@T["来源订单"]：@src.Number →</a>} @if(loan is not null){<a class="document-source" href="@DocumentNavigation.Link($"loans/{loan.Id}",Navigation.ToBaseRelativePath(Navigation.Uri))">@T["租借来源"]：@loan.Number →</a>} @if(shipment?.Date is DateOnly headerDate){<span class="document-header-date">@headerDate.ToString("yyyy-MM-dd")</span>}</Metadata><Summary></Summary><Actions>
+@if(ready&&Id is null){<a class="button" href="@($"/shipments/new?draft={anotherDraft}&order={OrderId}&loan={LoanId}"+(FromOrder.HasValue?$"&fromOrder={FromOrder}":""))">@T["另建一张"]</a>}<button class="button" disabled="@busy" @onclick="Refresh">@T["刷新数量"]</button>
+@if(ready&&shipment is not null&&DocumentCorrectionService.Supports("shipment",shipment.Status)&&Can(DocumentCorrectionService.Permission("shipment"))){<DocumentCorrectionEditor @key="shipment.Id" Kind="shipment" Id="shipment.Id" Disabled="@(busy||ShipmentNeedsSave)" Changed="Load"/>}
+<a class="button" href="@(DocumentNavigation.LocalReturn(ReturnTo)??(FromOrder.HasValue&&SourceOrders.Any(o=>o.Id==FromOrder)&&actor?.Has("order.view")==true?$"orders/{FromOrder}?section=delivery":"shipments"))">@T[DocumentNavigation.ReturnLabel(ReturnTo,FromOrder.HasValue&&SourceOrders.Any(o=>o.Id==FromOrder)&&actor?.Has("order.view")==true?"返回订单":"返回列表")]</a></Actions></DocumentHeader><Feedback Error="@(pending.Length==0?error:null)" Success="@success" Busy="@(busy&&pending.Length==0)"/>
+@if(ready&&Id is null){<section class="panel"><div class="panel-body form-grid"><label>@T["发货来源"]<select aria-label='@T["发货来源"]' value="@draft.SourceKind" @onchange="ChangeSource">@if(actor?.Has("order.view")==true){<option value="order">@T["订单发货"]</option>}@if(actor?.Has("loan.view")==true){<option value="loan">@T["租借发货"]</option>}<option value="direct">@T["直接发货"]</option></select></label></div>
+@if(!ReadySource&&draft.SourceKind=="direct"){<div class="panel-body"><BusinessPicker Products="false" Selected="CustomerSelected"/></div>}
+@if(!ReadySource&&draft.SourceKind is "order" or "loan"){
+<div class="panel-body"><div class="actions"><input aria-label='@T["搜索发货来源"]' placeholder='@T["单号或客户名称"]' @bind="sourceQuery.Search" maxlength="100"/><button class="button" disabled="@busy" @onclick="SearchSources">@T["查找"]</button></div></div>
+<div class="table-wrap"><table><thead><tr><th>@T["单号"]</th><th>@T["客户"]</th><th></th></tr></thead><tbody>
+@if(draft.SourceKind=="order"){@foreach(var o in sources.Items){<tr><td>@o.Number</td><td>@o.CustomerName</td><td><a class="button" href="shipments/new?order=@o.Id">@T["准备发货"]</a></td></tr>}}
+else{@foreach(var l in loanSources.Items){<tr><td>@l.Number</td><td>@l.CustomerName</td><td><a class="button" href="shipments/new?loan=@l.Id">@T["准备发货"]</a></td></tr>}}
+</tbody></table></div><ListPager Total="@(draft.SourceKind=="order"?sources.Total:loanSources.Total)" Page="sourceQuery.Page" PageSize="sourceQuery.PageSize" Busy="busy" PageChanged="SourcePage" PageSizeChanged="SourceSize"/>
+}</section>}
+@if(ready&&ReadySource){
+<DocumentFlow HistoryRequested='()=>section="shipment-activity"' State="DocumentProgressState.Shipment(shipment)" Target="@(shipment is null?null:new DocumentFlowTarget("shipment",shipment.Id))" Version="@(shipment?.Version??0)" Disabled="@(busy||ShipmentNeedsSave)" HandledActions="post,receive,cancel,correct" BusinessActionSelected="SelectFlowAction" Changed="Load" EditableChanged="value=>flowEditable=value"/>
+<WorkspaceDraftNotice Restored="restored" Stale="@(draft.Version!=(shipment?.Version??0))" Reload="ReloadDraft"/>
+@if(pending.Length>0){<DocumentActionDialog Title="@ActionTitle" Error="@error" Busy="busy" Closed="CloseAction"><p>@T[ActionText]</p>@if(pending is "post" or "receive"){<label>@T[pending=="post"?"实际发货日期":"签收日期"]<DateInput aria-label='@T["操作日期"]' @bind-Value="actionDate"/></label>}
+@if(pending is "receive" or "cancel" or "correct"){<label>@T[pending=="receive"?"签收人":"操作原因"]<textarea aria-label='@T["操作说明"]' @bind="note" maxlength="1000"/></label>}
+@if(pending=="receive"){@if(Can("shipment.attachment.read")){<label>@T["签字回单"]<select aria-label='@T["签字回单"]' @bind="receiptFile"><option value="@Guid.Empty">@T["暂不关联，稍后补传"]</option>@foreach(var f in receiptFiles){<option value="@f.Id">@f.Name</option>}</select></label>}<p class="muted">@T["可先上传本批签字回单并在此选择，也可签收后补传并关联。关联的原件不可移除。"]</p>}
+@if(pending=="correct"&&shipment is not null){<div class="table-wrap"><table><thead><tr><th>@T["产品 / SKU"]</th><th>@T["本批有效数量"]</th><th>@T["本次冲正"]</th></tr></thead><tbody>@foreach(var l in shipment.Lines.Where(l=>l.Effective>0)){<tr><td class="text-cell">@(extraOrders.Count>0?l.OrderNumber+" · ":"")@l.Position · @l.ProductCode</td><td class="nowrap">@l.Effective.ToString("0")</td><td><input type="number" min="0" step="1" aria-label='@T["冲正数量"]' @bind="correction[l.Id]"/></td></tr>}</tbody></table></div><label class="check"><input type="checkbox" @bind="notShipped"/>@T["已核实冲正数量未实际发出，仅为误确认"]</label>}
+<div class="actions"><button class="button" disabled="@busy" @onclick="CloseAction">@T["取消"]</button><button class="button primary" disabled="@busy" @onclick="Act">@(pending=="post"?T["确认本批发货"]:T.Format("确认{0}",T[ActionTitle]))</button></div></DocumentActionDialog>}
+<DocumentTabs Items="@(shipment is not null&&actor is not null?DocumentSections.For(actor,ResourceAuthorization.For(shipment)):[])" @bind-Selected="section" Busy="busy">
+<DocumentTabPanel Name="shipment-content">
+<EditForm @onchange="StateHasChanged" Model="draft" OnSubmit="Save" FormName="shipment"><fieldset disabled="@(!editable||busy)"><section class="panel"><details class="panel-fold" open><summary class="panel-head"><h2>@T["发货资料"]</h2>@if(editable){<span class="tag amber">@T["确认发货前不计已发数量"]</span>}</summary><div class="panel-body form-grid">@if(editable){<div class="wide"><ShippingSourcePicker CustomerId="draft.CustomerId" ContactId="draft.RecipientContactId" AddressId="draft.ShippingAddressId" Changed="ShippingSelected"/></div>}@if(draft.SourceKind=="direct"){<label>@T["发货用途"]<select aria-label='@T["发货用途"]' @bind="draft.Purpose">@foreach(var purpose in new[]{"sale","sample","gift","repair","other"}){<option value="@purpose">@T[ShipmentPurposes.Label(purpose)]</option>}</select></label>}<label class="wide">@T["业务标题"]@if(editable){<InputText aria-label='@T["业务标题"]' @bind-Value="draft.Title" maxlength="120"/><span class="muted">@T["留空按来源或客户及产品自动生成；修改后请重新生成打印文件。"]</span>}else{<DocumentValue Value="@shipment?.BusinessTitle"/>}</label><label>@T["单据日期"]@if(editable){<DateInput aria-label='@T["发货单日期"]' @bind-Value="draft.Date" disabled="@(Id is not null)"/>}else{<DocumentValue Value='@(draft.Date.ToString("yyyy-MM-dd"))'/>}</label><label>@T["计划发货日期"]@if(editable){<DateInput aria-label='@T["计划发货日期"]' @bind-Value="draft.PlannedDate"/>}else{<DocumentValue Value='@(draft.PlannedDate?.ToString("yyyy-MM-dd"))'/>}</label><label>@T["收货人"]@if(editable){<InputText aria-label='@T["收货人"]' @bind-Value="draft.Recipient" maxlength="80"/>}else{<DocumentValue Value='@(draft.Recipient)'/>}</label><label>@T["联系电话"]@if(editable){<InputText aria-label='@T["联系电话"]' @bind-Value="draft.Phone" maxlength="50"/>}else{<DocumentValue Value='@(draft.Phone)'/>}</label><label class="wide">@T["收货地址"]@if(editable){<InputText aria-label='@T["收货地址"]' @bind-Value="draft.Address" maxlength="500"/>}else{<DocumentValue Value='@(draft.Address)'/>}</label>@if(editable){<label class="wide">@T["收货资料调整原因"]@if(editable){<InputText aria-label='@T["收货资料调整原因"]' @bind-Value="draft.AddressReason" maxlength="1000"/>}else{<DocumentValue Value='@(draft.AddressReason)'/>}</label>}<label>@T["承运方式 / 承运商"]@if(editable){<InputText aria-label='@T["承运商"]' @bind-Value="draft.Carrier" maxlength="100"/>}else{<DocumentValue Value='@(draft.Carrier)'/>}</label><label>@T["物流单号"]@if(editable){<InputText aria-label='@T["物流单号"]' @bind-Value="draft.TrackingNo" maxlength="100"/>}else{<DocumentValue Value='@(draft.TrackingNo)'/>}</label></div></details></section>
+<section class="panel"><div class="panel-head"><h2>@T["本次发货明细"]</h2>@if(editable&&order is not null){<button type="button" class="button" @onclick="()=>pickingOrder=!pickingOrder">@T["添加同客户订单"]</button>}@if(editable&&draft.SourceKind!="loan"){<button type="button" class="button" @onclick="()=>pickingSku=!pickingSku">@T[order is null?"添加 SKU":"添加随货行"]</button>}</div>
+@if(pickingOrder&&editable){<div class="panel-body"><BusinessPicker LoadItems="LoadOrderChoices" Selected="AddSourceOrder" SearchLabel="查找订单" SearchPlaceholder="单号或客户名称"/></div>}
+@if(pickingSku&&editable){<div class="panel-body">@if(extraOrders.Count>0){<label>@T["来源订单"]<select @bind="supplementOrder">@foreach(var src in SourceOrders){<option value="@src.Id">@src.Number</option>}</select></label>}<BusinessPicker Products="true" LoadItems="LoadSkus" Selected="SkuSelected"/></div>}
+<div class="table-wrap @(editable?"document-line-editor shipment-line-editor":"")"><table><thead><tr><th>@T["产品 / SKU"]</th>@if(draft.SourceKind!="direct"){<th>@T["来源数量"]</th><th>@T["累计有效已发"]</th><th>@T["当前待发"]</th>}<th>@T["本批数量"]</th>@if(!editable){<th>@T["本批已冲正"]</th><th>@T["本批有效"]</th>}<th>@T["序列号（可选）"]</th>@if(editable&&draft.SourceKind!="loan"){<th></th>}</tr></thead><tbody>
+@foreach(var group in rows.GroupBy(r=>r.Input.OrderId)){@if(extraOrders.Count>0){<tr><th colspan="9" scope="rowgroup">@SourceOrders.FirstOrDefault(o=>o.Id==group.Key)?.Number</th></tr>}
+@foreach(var row in group){var actual=shipment?.Lines.SingleOrDefault(x=>x.Id==row.Input.Id);<tr @key="row.Input.Id" class="document-line-row"><td class="text-cell document-line-product">@if(order is not null&&row.Input.OrderItemId is null){<small>@T["随货附加行"]</small>}<SpecificationSummary ProductName="@row.Name" ProductCode="@row.Code" Json="@(editable&&draft.SourceKind=="direct"?System.Text.Json.JsonSerializer.Serialize(LineSpecification.Read(row.Specification).WithCustomization(null)):row.Specification)"/>@if(editable&&draft.SourceKind=="direct"){<LineCustomizationEditor @bind-Values="row.Input.CustomSpecifications"/>}</td>
+@if(draft.SourceKind!="direct"){<td data-label='@T["来源数量"]'>@row.Total.ToString("0") @row.Unit</td><td data-label='@T["累计有效已发"]'>@row.Shipped.ToString("0")</td><td data-label='@T["当前待发"]'>@row.Remaining.ToString("0")</td>}
+<td class="shipment-line-quantity" data-label='@T["本批数量"]'>@if(editable){<input type="number" aria-label='@T["本次发货数量"]' min="0" step="1" @bind="row.Input.Quantity"/>}else{@row.Input.Quantity.ToString("0") @row.Unit}@if(editable&&order is not null&&row.Input.Quantity>row.Remaining){<small>@T["超发"] @(row.Input.Quantity-row.Remaining) @row.Unit</small>}</td>
+@if(!editable){<td>@actual?.Corrected.ToString("0")</td><td>@actual?.Effective.ToString("0")</td>}
+<td class="text-cell document-line-serials" data-label='@T["序列号（可选）"]'>@if(editable){<textarea rows="2" aria-label='@T["产品序列号"]' placeholder='@T["每行一个，可留空"]' value="@string.Join("\n",row.Input.Serials)" @onchange="e=>SetSerials(row,e)"></textarea>}else{@string.Join("、",row.Input.Serials)}</td>
+@if(editable&&draft.SourceKind!="loan"){<td class="document-line-remove">@if(row.Input.OrderItemId is null){<button type="button" class="text-button" @onclick="()=>RemoveRow(row)">@T["移除"]</button>}</td>}
+</tr>}
+}</tbody></table></div>
+@if(order is not null&&(draft.OverageReason.Length>0||editable&&rows.Any(r=>r.Input.Quantity>r.Remaining))){<div class="panel-body"><label>@T["超发说明"]<InputTextArea @bind-Value="draft.OverageReason" maxlength="1000"/></label></div>}
+</section></fieldset></EditForm>
+</DocumentTabPanel>
+<DocumentTabPanel Name="shipment-activity">
+@if(order is not null && CanOrderTasks){<div class="panel-body"><a class="button" href="orders/@order.Id?section=activity">@T["来源订单协作与任务"]</a></div>}
+@if(shipment is not null){<DocumentFlowHistory Target='new("shipment",shipment.Id)' Version="shipment.Version"/>}
+@if(shipment?.ShippedDate is not null){<div class="panel price-panel"><div class="panel-body"><div>@T["实际发货"]：@shipment.ShippedDate?.ToString("yyyy-MM-dd") @if(shipment.ReceivedDate is not null){<span> · @T["签收"]：@shipment.ReceivedDate?.ToString("yyyy-MM-dd") · @shipment.ReceivedBy</span>}</div>@if(actor is not null&&ResourceAuthorization.For(shipment).Can(actor,"shipment.return")&&shipment.LoanId is null&&shipment.Status is "posted" or "received"){<div class="actions"><a class="button" href="shipments/@shipment.Id/return">@T["登记实际退货"]</a></div>}</div></div>}
+@if(corrections.Count>0){<section class="panel price-panel"><div class="panel-head"><h2>@T["冲正记录"]</h2></div><div class="table-wrap"><table><thead><tr><th>@T["时间"]</th><th>@T["批准人"]</th><th>@T["原发货行"]</th><th>@T["数量"]</th><th>@T["原因"]</th></tr></thead><tbody>@foreach(var c in corrections){<tr><td class="nowrap">@c.At.ToLocalTime().ToString("yyyy-MM-dd HH:mm")</td><td>@c.Actor</td><td>@shipment?.Lines.Single(l=>l.Id==c.ShipmentItemId).Position</td><td class="nowrap">@c.Quantity.ToString("0")</td><td class="text-cell">@c.Reason</td></tr>}</tbody></table></div></section>}
+@if(shipment is not null&&shipment.ShippedDate is null){<section class="panel"><div class="panel-body"><p class="muted">@T["暂无发货与签收记录"]</p></div></section>}
+</DocumentTabPanel>
+<DocumentTabPanel Name="shipment-files">
+@if(shipment is not null&&actor is not null){<DocumentPrintPanel Target='new("shipment",shipment.Id)' Actor="actor" Authorization='ResourceAuthorization.For(shipment)' Version="shipment.Version" Disabled="@(busy||(editable&&saved!=Fingerprint()))"/>}
+@if(shipment is not null&&actor is not null){<DocumentAttachments Target='new("shipment",shipment.Id)' Actor="actor" Authorization='ResourceAuthorization.For(shipment)' Version="shipment.Version" Status="@shipment.Status" AllowPrices="@(shipment.OrderId is not null)" Disabled="@(busy||(editable&&saved!=Fingerprint()))" Changed="AttachmentsChanged"/>}
+</DocumentTabPanel>
+</DocumentTabs>
+@if(shipment is not null&&actor is not null){@if(shipment.Status=="draft"&&order is not null){<ShipmentOveragePanel Shipment="shipment" Actor="actor" Lines="ShipmentService.OverageLines(shipment,SourceOrders.ToDictionary(o=>o.Id))" Disabled="@(busy||ShipmentNeedsSave)" Changed="Load"/>}<ShipmentFollowUpPanel Shipment="shipment" Actor="actor" Disabled="@(busy||ShipmentNeedsSave)" Changed="Load"/>}
+@if(draft.Purpose=="sale"){<ShipmentReleaseGuidance RefreshKey="releaseRefresh" OrderId="releaseOrderId" Required="release.Required" Signed="release.Signed" AdvanceApproved="@(shipment?.AdvanceApproved==true)" CanViewContracts="@(actor?.Has("contract.view")==true)"/>}
+@if(loan is not null){<p class="muted">@T["本单只记录租借物流，归还情况在来源租借记录中登记。"]</p>}
+@if(editable){<FormSaveBar Dirty="@(shipment is null||ShipmentNeedsSave)" Busy="busy"><button type="button" class="button primary" disabled="@busy" @onclick="Save">@T["保存发货单"]</button></FormSaveBar>}
+
+}
+
+@code{
+DocumentFlowAvailableAction? flowAction;bool flowEditable=true;
+void SelectFlowAction(DocumentFlowAvailableAction action){flowAction=action;Begin(action.Code);}
+
+ void CloseAction(){if(busy)return;pending="";error=null;}
+ Guid releaseRefresh=Guid.NewGuid();
+ string section="shipment-content";
+ bool CanOrderTasks=>Can("order.view")&&(Can("document.share")||Can("deliverywork.assign")||Can("deliverywork.complete")||Can("order.amount.read")&&(Can("workitem.assign")||Can("workitem.complete")));
+ [SupplyParameterFromQuery(Name="returnTo")]public string? ReturnTo{get;set;}
+ [Parameter]public Guid? Id{get;set;}[SupplyParameterFromQuery(Name="section")]public string? RequestedSection{get;set;}[SupplyParameterFromQuery(Name="draft")]public Guid? TemporaryDraft{get;set;}[SupplyParameterFromQuery(Name="order")]public Guid? OrderId{get;set;}[SupplyParameterFromQuery(Name="loan")]public Guid? LoanId{get;set;}[SupplyParameterFromQuery(Name="fromOrder")]public Guid? FromOrder{get;set;}
+ Actor? actor;Shipment? shipment;SalesDocument? order;Loan? loan;ShipmentDraft draft=new();string customerName="";List<EditLine> rows=[];bool pickingSku;Guid? supplementOrder;
+ Dictionary<Guid,decimal> correction=[];IReadOnlyList<ShipmentCorrection> corrections=[];bool ready,busy,notShipped;string? error,success;string pending="",note="",saved="";Guid actionKey,receiptFile;IReadOnlyList<DocumentAttachment> receiptFiles=[];DateOnly actionDate=BusinessDate.Today;(bool Required,bool Signed) release;ListQuery sourceQuery=new();PageResult<SalesDocument> sources=new([],0,1,20);PageResult<LoanPageItem> loanSources=new([],0,1,20);
+ sealed class EditLine{public ShipmentLineDraft Input{get;set;}=new();public string Name{get;set;}="";public string Code{get;set;}="";public string Unit{get;set;}="";public string Specification{get;set;}="{}";public decimal Total{get;set;}public decimal Shipped{get;set;}public decimal Terminated{get;set;}public decimal Remaining=>Math.Max(0,Total-Shipped-Terminated);}
+ bool ReadySource=>order is not null||loan is not null||draft.SourceKind=="direct"&&draft.CustomerId!=Guid.Empty;
+ ResourceAccess? SourceAccess=>shipment?.Access??order?.Access??(loan is not null?new(loan.CompanyId,loan.HandlerId,DeliveryUsers:new HashSet<Guid>{loan.HandlerId}):actor is not null?new(actor.CompanyId,actor.Id,DeliveryUsers:new HashSet<Guid>{actor.Id}):null);
+ ResourceAuthorization? Authorization=>shipment is not null?ResourceAuthorization.For(shipment):SourceAccess is {} access?ResourceAuthorization.ForShipmentSource(draft.SourceKind,access):null;
+ bool Can(string p)=>actor is not null&&Authorization?.Can(actor,p)==true;
+ bool editable=>flowEditable&&(shipment is null||shipment.Status=="draft")&&Can("shipment.write");
+ string Fingerprint()=>System.Text.Json.JsonSerializer.Serialize(draft);
+ void SetSerials(EditLine row,ChangeEventArgs e)=>row.Input.Serials=(e.Value?.ToString()??"").Split(['\n','\r','，',',','、'],StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries).ToList();
+ void RemoveRow(EditLine row){rows.Remove(row);draft.Lines.Remove(row.Input);}
+ async Task ChangeSource(ChangeEventArgs e){if(Id is not null)return;draft=new(){SourceKind=e.Value?.ToString()??"order",Purpose=e.Value?.ToString()=="loan"?"loan":"sale",OwnerId=actor!.Id};order=null;extraOrders.Clear();pickingOrder=false;supplementOrder=null;loan=null;customerName="";rows=[];sourceQuery.Page=1;error=null;try{await LoadSources();}catch(RuleViolation ex){error=ex.Message;}}
+ async Task CustomerSelected(PickerItem item){draft.CustomerId=item.Id;customerName=item.Name;try{release=await Shipments.ReleaseAsync(null);}catch(RuleViolation ex){error=ex.Message;}}
+ async Task<PageResult<PickerItem>> LoadSkus(ListQuery q){var page=await Workspace.SalesSkuPageAsync(new(){Kind="goods",Search=q.Search,Page=q.Page,PageSize=q.PageSize});return new(page.Items.Select(x=>PickerItem.From(x) with{Unit=x.Unit}).ToList(),page.Total,page.Page,page.PageSize);}
+ async Task SkuSelected(PickerItem sku)
+ {
+  try{var selected=(await Workspace.SpecificationsAsync(sku.Id)).SingleOrDefault(s=>s.Id==sku.SpecificationId&&s.Active)??throw new RuleViolation("SKU 已停用或删除，请重新选择。");
+   var line=new ShipmentLineDraft{OrderId=order is null?null:supplementOrder??order.Id,ProductId=sku.Id,SpecificationId=sku.SpecificationId,Quantity=1};draft.Lines.Add(line);
+   rows.Add(new(){Input=line,Name=sku.Name,Code=sku.Code,Unit=sku.Unit,Specification=System.Text.Json.JsonSerializer.Serialize(LineSpecification.FromSku(selected))});pickingSku=false;error=null;
+  }catch(RuleViolation ex){error=ex.Message;}
+ }
+
+ string ActionTitle=>pending switch{"post"=>"实际发货","receive"=>"登记签收","cancel"=>"取消发货单","correct"=>"发货冲正",_=>""};string ActionText=>pending switch{"post"=>"仅在货物已实际发出时确认。系统会重新校验每行最新剩余量，成功后本批数量冻结。","receive"=>"核对本批实际签收人和日期。已签收单据不能用误确认冲正处理。","cancel"=>"取消发货计划，保留单据记录。待发货单未计入已发数量。","correct"=>"此操作仅纠正未实际发出的误确认。实际退货不能通过冲正处理。",_=>""};
+ protected override async Task OnParametersSetAsync(){if(loadedRoute==Navigation.Uri)return;loadedRoute=Navigation.Uri;KeepDraft();error=success=null;pending="";await Load();await RestoreDraft();if(RequestedSection is "content" or "files" or "activity")section="shipment-"+RequestedSection;}
+ void ShippingSelected(ShippingChoice c){draft.RecipientContactId=c.ContactId;draft.ShippingAddressId=c.AddressId;if(c.Name is not null)draft.Recipient=c.Name;if(c.Phone is not null)draft.Phone=c.Phone;if(c.Address is not null)draft.Address=c.Address;}
+ async Task Load()
+ {
+  releaseRefresh=Guid.NewGuid();ready=false;try
+  {
+   actor=await Workspace.MeAsync();corrections=[];receiptFiles=[];order=null;extraOrders.Clear();pickingOrder=false;supplementOrder=null;loan=null;rows=[];flowEditable=true;pickingSku=false;
+   shipment=Id is Guid id?await Shipments.GetAsync(id):null;draft=shipment is null?new(){SourceKind=LoanId is not null?"loan":OrderId is not null||actor.Has("order.view")?"order":"direct",OrderId=OrderId,LoanId=LoanId,OwnerId=actor.Id,Purpose=LoanId is null?"sale":"loan"}:ShipmentService.Draft(shipment);
+   if(draft.OrderId is Guid oid){order=shipment is null?await Shipments.SourceAsync(oid):await Shipments.ProgressAsync(oid);draft.CustomerId=order.CustomerId;customerName=shipment?.CustomerName??order.CustomerName;if(shipment is null){draft.RecipientContactId=order.RecipientContactId;draft.ShippingAddressId=order.ShippingAddressId;draft.Recipient=order.Recipient;draft.Phone=order.Phone;draft.Address=order.ShippingAddress;}}
+   else if(draft.LoanId is Guid lid){loan=await Loans.GetAsync(lid);draft.CustomerId=loan.CustomerId;customerName=shipment?.CustomerName??loan.CustomerName;if(shipment is null){draft.Recipient=loan.Borrower;draft.Phone=loan.Phone;}}
+   else customerName=shipment?.CustomerName??"";
+   if(!ReadySource){ready=true;await LoadSources();return;}
+   await LoadExtraOrders();await BuildRows();
+   if(shipment is not null){corrections=await Shipments.CorrectionsAsync(shipment.Id);if(Can("shipment.attachment.read"))receiptFiles=(await Attachments.ListAsync(new("shipment",shipment.Id))).Where(f=>f.RemovedAt is null&&f.Category=="签字回单").ToArray();}
+   release=await OrderRelease();saved=Fingerprint();ready=true;
+  }catch(RuleViolation ex){error=ex.Message;}
+ }
+ async Task BuildRows()
+ {
+  var previous=rows.ToDictionary(r=>r.Input.Id);rows=[];var shipped=loan is null?new Dictionary<Guid,decimal>():await Shipments.LoanProgressAsync(loan.Id);
+  if(order is not null&&(shipment is null||shipment.Status=="draft"))foreach(var src in SourceOrders)foreach(var l in src.Lines.Where(x=>x.RequiresShipment))
+  {
+   var line=draft.Lines.SingleOrDefault(x=>x.OrderItemId==l.Id)??new(){OrderId=src.Id,OrderItemId=l.Id,ProductId=l.ProductId,SpecificationId=LineSpecification.Read(l.SpecificationJson).SpecificationId};if(!draft.Lines.Contains(line))draft.Lines.Add(line);
+   rows.Add(new(){Input=line,Name=l.ProductName,Code=l.ProductCode,Unit=l.Unit,Specification=l.SpecificationJson,Total=l.Quantity,Shipped=l.ShippedQuantity,Terminated=l.TerminatedQuantity});
+  }
+  if(order is not null&&(shipment is null||shipment.Status=="draft")){
+   foreach(var input in draft.Lines.Where(x=>x.OrderItemId is null)){
+    if(previous.TryGetValue(input.Id,out var row)){rows.Add(row);continue;}
+    var savedLine=shipment!.Lines.Single(l=>l.Id==input.Id);
+    rows.Add(new(){Input=input,Name=savedLine.ProductName,Code=savedLine.ProductCode,Unit=savedLine.Unit,Specification=savedLine.SpecificationJson});
+   }
+  }
+  else if(loan is not null&&(shipment is null||shipment.Status=="draft"))foreach(var l in loan.Lines)
+  {
+   var line=draft.Lines.SingleOrDefault(x=>x.LoanItemId==l.Id)??new(){LoanItemId=l.Id,ProductId=l.ProductId};if(!draft.Lines.Contains(line))draft.Lines.Add(line);
+   rows.Add(new(){Input=line,Name=l.ProductName,Code=l.ProductCode,Unit=l.Unit,Total=l.Quantity,Shipped=shipped.GetValueOrDefault(l.Id)});
+  }
+  else if(shipment is not null)foreach(var l in shipment.Lines){var original=SourceOrders.SelectMany(o=>o.Lines).SingleOrDefault(x=>x.Id==l.OrderItemId);var borrowed=loan?.Lines.SingleOrDefault(x=>x.Id==l.LoanItemId);rows.Add(new(){Input=draft.Lines.Single(x=>x.Id==l.Id),Name=l.ProductName,Code=l.ProductCode,Unit=l.Unit,Specification=l.SpecificationJson,Total=original?.Quantity??borrowed?.Quantity??0,Terminated=original?.TerminatedQuantity??0,Shipped=original?.ShippedQuantity??(borrowed is null?0:shipped.GetValueOrDefault(borrowed.Id))});}
+ }
+ async Task LoadSources(){if(draft.SourceKind=="order")sources=await Shipments.SourcesAsync(sourceQuery);else if(draft.SourceKind=="loan")loanSources=await Loans.PageAsync(new(){Status="open",Search=sourceQuery.Search,Page=sourceQuery.Page,PageSize=sourceQuery.PageSize});}
+ async Task SearchSources(){sourceQuery.Page=1;await SourcePage(1);}async Task SourcePage(int p){busy=true;error=null;try{sourceQuery.Page=p;await LoadSources();}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}}async Task SourceSize(int n){sourceQuery.PageSize=n;await SearchSources();}
+ async Task Refresh(){releaseRefresh=Guid.NewGuid();busy=true;pending="";error=success=null;try{if(!ReadySource){await Load();return;}if(shipment is not null&&(await Shipments.GetAsync(shipment.Id)).Version!=shipment.Version)throw new RuleViolation("本单据已更新，请重新进入页面后核对。");if(order is not null){order=await Shipments.ProgressAsync(order.Id);await LoadExtraOrders();release=await OrderRelease();foreach(var row in rows.Where(r=>r.Input.OrderItemId.HasValue)){var l=SourceOrders.SelectMany(o=>o.Lines).Single(x=>x.Id==row.Input.OrderItemId);row.Total=l.Quantity;row.Shipped=l.ShippedQuantity;row.Terminated=l.TerminatedQuantity;}}if(loan is not null){loan=await Loans.GetAsync(loan.Id);var shipped=await Shipments.LoanProgressAsync(loan.Id);foreach(var row in rows)row.Shipped=shipped.GetValueOrDefault(row.Input.LoanItemId!.Value);}success="已刷新来源数量，保留当前编辑内容";}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}}
+ async Task Save(){if(busy||!ReadySource)return;busy=true;error=success=null;try{var input=System.Text.Json.JsonSerializer.Deserialize<ShipmentDraft>(System.Text.Json.JsonSerializer.Serialize(draft))!;input.Lines=input.Lines.Where(x=>x.Quantity!=0).ToList();var id=await Shipments.SaveAsync(input,Guid.NewGuid());suppressDraft=true;Drafts.Clear(draftKey);restored=false;if(Id is null)Tabs.Replace(draftKey,"/shipments/"+id);pending="";if(Id is null){Notices.Show("发货单已保存，待发货；可打印随货，实际发出后再确认发货");Navigation.NavigateTo(DocumentNavigation.Link($"shipments/{id}"+(FromOrder.HasValue?$"?fromOrder={FromOrder}":""),ReturnTo));}else{await Load();Drafts.Open(draftKey);suppressDraft=false;}success="发货单已保存，待发货；可打印随货，实际发出后再确认发货";}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}}
+ void Begin(string action){error=success=null;if(editable&&saved!=Fingerprint()){error="发货资料有未保存修改，请先保存。";return;}pending=action;actionKey=Guid.NewGuid();note="";receiptFile=Guid.Empty;notShipped=false;actionDate=BusinessDate.Today;correction=shipment?.Lines.ToDictionary(l=>l.Id,l=>0m)??[];}
+ async Task Act(){if(busy||shipment is null)return;busy=true;error=success=null;try{if(editable&&saved!=Fingerprint())throw new RuleViolation("发货资料有未保存修改。");var title=ActionTitle;await BusinessActions.ExecuteAsync(new("shipment",shipment.Id,shipment.Version,actionKey,flowAction?.Key??pending,note,actionDate,receiptFile==Guid.Empty?null:receiptFile){DefinitionId=flowAction?.DefinitionId,FlowVersion=flowAction?.FlowVersion,Checked=notShipped,Quantities=correction.Where(x=>x.Value!=0).ToDictionary()});pending="";await Load();success=title+"已完成";}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}}
+ async Task AttachmentsChanged(string message){pending="";await Load();success=message;}
+}
+
+@code{
+ string draftKey="",loadedRoute="";bool restored,suppressDraft;readonly Guid anotherDraft=Guid.NewGuid();
+ sealed record ShipmentEditState(ShipmentDraft Draft,List<EditLine> Rows,string CustomerName,string Baseline);
+ void KeepDraft(){if(!suppressDraft&&ready&&actor is not null&&draftKey.Length>0)Drafts.Track(draftKey,new ShipmentEditState(draft, rows, customerName, saved),ready&&editable&&FingerprintDraft()!=saved);}
+ string FingerprintDraft()=>Fingerprint();
+ async Task RestoreDraft()
+ {
+  if(actor is null)return;Drafts.Bind(actor.CompanyId,actor.Id);
+  draftKey=WorkspaceTabs.Group(Navigation.ToBaseRelativePath(Navigation.Uri)).Key;Drafts.Open(draftKey);restored=false;suppressDraft=false;
+  var cached=Drafts.Read<ShipmentEditState>(draftKey);
+  if(cached is not null&&ready&&editable){draft=cached.Draft;saved=cached.Baseline;restored=true;rows=cached.Rows;customerName=cached.CustomerName;if(order?.Id!=draft.OrderId)order=null;if(loan?.Id!=draft.LoanId)loan=null;try{if(draft.OrderId is Guid origin){order=await Shipments.ProgressAsync(origin);await LoadExtraOrders();}if(!ReadySource)await LoadSources();else release=await OrderRelease();}catch(RuleViolation ex){error=ex.Message;}}
+  else if(cached is not null)Drafts.Clear(draftKey);
+  var number=shipment?.Number;if(number is not null)Tabs.Title(draftKey,number);
+ }
+ protected override Task OnAfterRenderAsync(bool firstRender){KeepDraft();return base.OnAfterRenderAsync(firstRender);}
+ public override void Dispose(){KeepDraft();base.Dispose();}
+ async Task ReloadDraft(){suppressDraft=true;Drafts.Clear(draftKey);restored=false;await Load();Drafts.Open(draftKey);suppressDraft=false;}
+}
+
+@code{ bool ShipmentNeedsSave=>editable && saved!=Fingerprint(); }

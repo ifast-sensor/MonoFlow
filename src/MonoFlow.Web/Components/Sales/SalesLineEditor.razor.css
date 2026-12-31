@@ -1,0 +1,19 @@
+.sales-price-basis{display:flex;align-items:center;gap:8px 16px;flex-wrap:wrap;padding:10px 14px}
+.sales-price-basis label{flex-direction:row;align-items:center;margin:0;white-space:nowrap}
+.sales-price-basis ::deep select{width:auto;min-width:120px}
+.sales-line-editor table{table-layout:fixed}
+.sales-line-editor th:first-child{width:34%}
+.sales-line-editor th:nth-child(6){width:17%}
+.sales-line-editor th:last-child{width:54px}
+.sales-line-name{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 8px;margin-bottom:5px}
+.sales-line-name small{margin:0}
+.sales-line-editor .sales-line-extra>td{padding-top:0;padding-bottom:8px}
+.sales-line-extra summary{cursor:pointer;color:var(--ui-accent,var(--teal));font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sales-line-extra summary>.muted{margin-left:10px}
+.sales-line-extra details[open]>summary>.muted{display:none}
+.sales-line-notes{display:grid;grid-template-columns:minmax(0,1fr) minmax(160px,25%);gap:12px;padding-top:8px}
+.sales-line-notes label{margin:0;min-width:0}
+@media(max-width:760px){
+ .sales-line-notes{grid-template-columns:minmax(0,1fr)}
+ .sales-price-basis{padding-inline:10px}
+}

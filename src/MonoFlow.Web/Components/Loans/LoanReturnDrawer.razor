@@ -1,0 +1,32 @@
+@inject LoanService Service
+<EditDrawer Title="@T.Format("登记归还 · {0}",Loan.Number)" Busy="busy" SaveLabel="确认登记归还" SaveDisabled="@(busy||amounts.Values.All(x=>x<=0))" HasUnsavedChanges="()=>Fingerprint()!=baseline" Closed="Closed" Submit="Save">
+<ChildContent><Feedback Error="@error"/>
+<fieldset disabled="@busy">
+<p>@T["本次归还只登记数量，不恢复库存，也不回补订单发货数量。"]</p>
+<div class="table-wrap"><table><thead><tr><th>@T["产品"]</th><th>@T["未还数量"]</th><th>@T["本次归还"]</th></tr></thead><tbody>
+@foreach(var line in Loan.Lines.Where(x=>x.Outstanding>0).OrderBy(x=>x.Position)){<tr><td class="text-cell"><strong>@line.ProductName</strong><small>@line.ProductCode@if(line.Serials.Count>0){<span> · @T.Format("SN {0} 台",line.Serials.Count)</span>}</small></td><td class="nowrap">@QuantityRules.Format(line.Outstanding) @line.Unit</td><td><input type="number" min="0" max="@line.Outstanding" step="@Step(line.Unit)" aria-label='@T["本次归还数量"]' @bind="amounts[line.Id]"/></td></tr>}
+</tbody></table></div>
+<div class="form-grid"><label>@T["归还日期"]<DateInput aria-label='@T["归还日期"]' @bind-Value="date"/></label><label class="wide">@T["归还说明（可选）"]<textarea aria-label='@T["归还说明"]' @bind="note" @bind:event="oninput" maxlength="1000" rows="2"/></label></div>
+<p class="muted">@T["数量归零后自动转为已归还；部分归还可继续登记，直至全部归还。"]</p>
+</fieldset></ChildContent>
+</EditDrawer>
+@code{
+ [Parameter,EditorRequired]public Loan Loan{get;set;}=default!;
+ [Parameter]public EventCallback<Guid> Saved{get;set;}
+ [Parameter]public EventCallback Closed{get;set;}
+ DateOnly date=BusinessDate.Today;string note="";string? error;bool busy;string baseline="";
+ Dictionary<Guid,decimal> amounts=[];
+ protected override void OnInitialized(){amounts=Loan.Lines.ToDictionary(x=>x.Id,_=>0m);baseline=Fingerprint();}
+ string Fingerprint()=>System.Text.Json.JsonSerializer.Serialize(new{date,note,Amounts=amounts.OrderBy(x=>x.Key)});
+ static string Step(string unit)=>QuantityRules.Precision(unit)==0?"1":"0.01";
+ async Task Save()
+ {
+  if(busy)return;
+  var quantities=amounts.Where(x=>x.Value!=0).ToDictionary(x=>x.Key,x=>x.Value);
+  if(quantities.Count==0){error="请填写至少一行本次归还数量。";return;}
+  busy=true;error=null;
+  try{var id=await Service.ReturnAsync(new(Loan.Id,Loan.Version,Guid.NewGuid(),date,note,quantities));await Saved.InvokeAsync(id);}
+  catch(RuleViolation ex){error=ex.Message;}
+  finally{busy=false;}
+ }
+}

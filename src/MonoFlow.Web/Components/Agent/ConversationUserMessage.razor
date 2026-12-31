@@ -1,0 +1,17 @@
+<div class="message user">
+ @Header
+ <ConversationMentions Turn="Message" Members="Members"/>
+ <p>@Message.Input</p>
+ <ConversationAttachmentList Files="Message.Attachments"/>
+</div>
+<ConversationMessageActions Text="@Message.Input" AlignEnd="true" CanQuote="CanQuote" Quoted="Quoted" ShowDelete="ShowDelete" CanDelete="CanDelete" Deleted="Deleted"/>
+@code{
+ [Parameter,EditorRequired]public AgentTurn Message{get;set;}=null!;
+ [Parameter]public IReadOnlyList<ConversationMember> Members{get;set;}=[];
+ [Parameter]public RenderFragment? Header{get;set;}
+ [Parameter]public bool CanQuote{get;set;}
+ [Parameter]public EventCallback<string> Quoted{get;set;}
+ [Parameter]public bool ShowDelete{get;set;}
+ [Parameter]public bool CanDelete{get;set;}
+ [Parameter]public EventCallback Deleted{get;set;}
+}

@@ -1,0 +1,6 @@
+@inject UiText T
+@if(Mode is "hybrid" or "keyword_only")
+{
+ <p class="search-summary"><span class="tag" title='@T["按相关程度排列，编号和名称优先"]'>@T[Mode=="hybrid"?"关键词与语义匹配":"关键词匹配"]</span></p>
+}
+@code{[Parameter]public string Mode{get;set;}="browse";}

@@ -1,0 +1,23 @@
+@page "/settings/roles"
+@attribute [Authorize]
+@inject WorkspaceService Service
+@inject IJSRuntime JS
+<WorkspacePageTitle/>
+<div class="heading"><h1>@T["用户与权限"]</h1>@if(allowed){<button class="button primary" disabled="@busy" @onclick="New">@T["＋ 新建角色"]</button>}</div>
+<InternalTabs Busy="busy">
+<Feedback Error="@error" Success="@success" Busy="busy"/>
+@if(allowed){<div class="role-workspace"><aside class="role-selector" aria-label="@T["角色"]">@foreach(var r in roles){<button type="button" disabled="@busy" class="role-choice @(model?.Id==r.Id?"selected":"")" @onclick="()=>Edit(r)"><strong>@r.Name</strong><small>@T.Format("{0} 项功能",RoleAuthorization.SelectedCount(r))</small></button>}</aside>
+@if(model is not null){<section class="panel role-editor"><div class="panel-head"><h2>@T[(model.Version==0?"新建角色授权":"编辑角色授权")]</h2><span class="muted">@T.Format("已授权 {0} 项",RoleAuthorization.SelectedCount(model))</span></div><div class="panel-body"><EditForm @key="model.Id" Model="model" OnSubmit="Save" FormName="role"><fieldset disabled="@busy"><label class="role-name">@T["角色名称"]<InputText @bind-Value="model.Name" maxlength="80"/></label><PermissionGroups Model="model" Changed="StateHasChanged"/><p class="muted">@T["各功能分别授权，查看和操作范围均需满足。业务相关指负责人或协作人，交付相关指指定经办人。删除未发货单时，本人负责包括负责人和创建人，交付相关还包括指定经办人；关联订单或借用须可查看。"]</p><div class="actions"><button class="button primary" type="submit">@T["保存角色"]</button>@if(model.Version>0){<button class="button danger" type="button" @onclick="Delete">@T["删除角色"]</button>}</div></fieldset></EditForm></div></section>}</div>}
+</InternalTabs>
+@code{IReadOnlyList<RoleInfo> roles=[];RoleInfo? model;bool allowed,busy;string? error,success;protected override async Task OnInitializedAsync(){try{var a=await Service.MeAsync();a.Require("system.role");allowed=true;roles=await Service.RolesAsync();if(roles.Count>0)Edit(roles[0]);}catch(RuleViolation ex){error=ex.Message;}}void New(){model=new();error=success=null;}void Edit(RoleInfo r){model=new(){Id=r.Id,Name=r.Name,Version=r.Version,Grants=r.Grants.ToList()};error=success=null;}async Task Save(){if(model is null||busy)return;busy=true;error=success=null;try{var id=await Service.SaveRoleAsync(model);roles=await Service.RolesAsync();Edit(roles.Single(r=>r.Id==id));success="角色已保存";}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}}
+async Task Delete()
+{
+ if(busy||model is null||model.Version==0)return;
+ var selected=roles.Single(r=>r.Id==model.Id);busy=true;error=success=null;
+ try{
+  if(!await JS.InvokeAsync<bool>("confirm",T.Format("删除角色“{0}”？仅未分配给用户的角色可以删除。",selected.Name)))return;
+  await Service.DeleteRoleAsync(selected.Id,selected.Version);
+  roles=await Service.RolesAsync();model=null;if(roles.Count>0)Edit(roles[0]);success="角色已删除";
+ }catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}
+}
+}

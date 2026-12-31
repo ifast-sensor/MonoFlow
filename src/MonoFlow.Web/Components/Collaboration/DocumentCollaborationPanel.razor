@@ -1,0 +1,77 @@
+@inject CollaborationService Service
+@inject ShipmentService Shipments
+@inject SalesService Sales
+<section class="panel">
+ <div class="panel-head"><h2>@T["协作与任务"]</h2><div class="actions">
+  @if(Can("document.share")){<button type="button" class="button" disabled="@busy" @onclick="OpenMembers">@T["管理协作成员"]</button>}
+  @if(CanBusiness || CanDelivery){<button type="button" class="button primary" disabled="@busy" @onclick="()=>assigning=true">@T["分配任务"]</button>}
+ </div></div>
+ <div class="panel-body"><Feedback Error="@(!editing?error:null)" Success="@success"/>
+  <p>@T["负责人："]<strong>@Name(Info.Document.Access.OwnerId)</strong></p>
+  <p>@T["商务协作人"]：@(Names(Info.Document.Access.BusinessUsers))</p>
+  @if(order is not null && Can("document.share")){<p>@T["交付经办人"]：@Names(order.DeliveryUsers)</p>}
+  <p class="muted">@T["加入协作仅调整本单据的访问范围，成员仍需具备相应角色权限。"]</p>
+ </div>
+</section>
+@if(CollaborationService.CanViewBusinessTasks(Info)){<BusinessWorkItems @key='("business",revision)' Info="Info" AccessDenied="Changed"/>}
+@if(order is not null){<DeliveryWorkPanel @key='("delivery",revision)' Order="order" Actor="Info.Actor" AccessDenied="Changed"/>}
+@if(assigning){<TaskAssignmentDrawer Info="Info" Closed="()=>assigning=false" Saved="Assigned"/>}
+@if(editing){
+ <EditDrawer Title="管理协作成员" Busy="busy" HasUnsavedChanges="()=>Fingerprint()!=baseline" Closed="CloseMembers" Submit="SaveMembers" SaveLabel="保存协作与交接">
+ <ChildContent><Feedback Error="@error"/>
+ <fieldset disabled="@busy">
+ @if(Target.Kind=="order" && Info.Document.Status is "draft" or "confirmed"){<label>@T["协作类型"]<select aria-label='@T["协作类型"]' disabled="@(Fingerprint()!=baseline)" @bind="memberType" @bind:after="ResetMembers"><option value="business">@T["商务协作人"]</option><option value="delivery">@T["交付经办人"]</option></select></label>}
+ @if(memberType=="business"){<p>@T["负责人："]<strong>@Name(owner)</strong></p>}
+ @foreach(var id in members){<div class="alias-row"><span>@Name(id)</span><button type="button" class="button danger" @onclick="()=>members.Remove(id)">@T["移除协作人"]</button></div>}
+ <div class="actions"><input aria-label='@T["搜索协作人员"]' placeholder='@T["姓名或账号"]' @bind="query.Search" @bind:event="oninput" maxlength="100"/><button type="button" class="button" @onclick="Search">@T["查找人员"]</button></div>
+ <div class="table-wrap"><table><thead><tr><th>@T["姓名"]</th><th>@T["账号"]</th><th>@T["操作"]</th></tr></thead><tbody>
+ @foreach(var person in candidates.Items){<tr><td>@person.Name</td><td>@person.Login</td><td><div class="actions">
+ @if(memberType=="business"&&person.Id==owner){<span class="tag">@T["负责人"]</span>}
+ else{<button type="button" class="button" disabled="@members.Contains(person.Id)" @onclick="()=>members.Add(person.Id)">@T[members.Contains(person.Id)?"已加入":"加入协作"]</button>
+ @if(memberType=="business"&&Can(Target.Kind+".write")){<button type="button" class="button" @onclick="()=>Transfer(person.Id)">@T["设为负责人"]</button>}}
+ </div></td></tr>}
+ </tbody></table></div>
+ <ListPager Total="candidates.Total" Page="candidates.Page" PageSize="candidates.PageSize" Busy="busy" PageChanged="Go" PageSizeChanged="Resize"/>
+ <label>@T["变更说明"]<textarea aria-label='@T["变更说明"]' @bind="reason" @bind:event="oninput" maxlength="500"/></label>
+ @if(memberType=="business"&&owner!=Info.Document.Access.OwnerId){<p class="muted">@T["移交后原负责人可能失去访问权；若需保留参与，请明确加入协作人。"]</p>}
+ </fieldset>
+ </ChildContent></EditDrawer>
+}
+@code {
+ [Parameter,EditorRequired] public CollaborationInfo Info { get; set; } = default!;
+ [Parameter] public EventCallback Changed { get; set; }
+ BusinessTarget Target=>Info.Document.Target;
+ SalesDocument? order;Dictionary<Guid,PersonOption> people=[];HashSet<Guid> members=[];
+ Guid owner;bool editing,assigning,busy;string memberType="business",reason="",baseline="";string? error,success;
+ ListQuery query=new();PageResult<PersonOption> candidates=new([],0,1,20);
+ long revision;BusinessTarget? loaded;long loadedVersion=-1;
+ bool Can(string permission)=>Info.Actor.Can(permission,Info.Document.Access);
+ bool CanBusiness=>CollaborationService.CanAssignTask(Info,"business");
+ bool CanDelivery=>CollaborationService.CanAssignTask(Info,"delivery");
+ string Name(Guid id)=>people.TryGetValue(id,out var p)?p.Name+(p.Active?"":" · "+T["已停用"]):T["未知账号"];
+ string Names(IEnumerable<Guid>? ids)=>ids?.Any()==true?string.Join("、",ids.Select(Name)):T["未设置"];
+ protected override async Task OnParametersSetAsync(){
+  if(loaded==Target&&loadedVersion==Info.Document.Version)return;
+  loaded=Target;loadedVersion=Info.Document.Version;revision++;order=null;people=Info.People.ToDictionary(p=>p.Id);
+  try{if(Target.Kind=="order"){order=await Sales.OrderAsync(Target.Id);if(Can("document.share"))foreach(var person in await Shipments.AssignedPeopleAsync(Target.Id))people[person.Id]=person;}}
+  catch(RuleViolation ex){error=ex.Message;}
+ }
+ string Fingerprint()=>System.Text.Json.JsonSerializer.Serialize(new{memberType,owner,Members=members.Order(),reason});
+ void ResetMembers(){owner=Info.Document.Access.OwnerId;members=(memberType=="delivery"?order?.DeliveryUsers:Info.Document.Access.BusinessUsers)?.ToHashSet()??[];reason="";baseline=Fingerprint();}
+ void OpenMembers(){memberType="business";ResetMembers();query=new();candidates=new([],0,1,20);editing=true;error=success=null;}
+ void CloseMembers(){editing=false;error=null;}
+ void Transfer(Guid id){owner=id;members.Remove(id);}
+ async Task Search(){query.Page=1;await Find();}
+ async Task Go(int page){query.Page=page;await Find();}
+ async Task Resize(int size){query.PageSize=size;await Search();}
+ async Task Find(){busy=true;error=null;try{candidates=await Service.CandidatesAsync(Target,query);query.Page=candidates.Page;foreach(var p in candidates.Items)people[p.Id]=p;}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}}
+ async Task Assigned(){assigning=false;revision++;await Changed.InvokeAsync();success="待办已指派";}
+ async Task SaveMembers(){
+  if(busy)return;busy=true;error=success=null;
+  try{
+   if(memberType=="delivery")await Shipments.AssignAsync(new(Target.Id,Info.Document.Version,Guid.NewGuid(),members.Order().ToArray(),reason));
+   else await Service.ShareAsync(new(Target,Info.Document.Version,Guid.NewGuid(),owner,members.Order().ToArray(),reason));
+   editing=false;await Changed.InvokeAsync();success="协作与交接已保存";
+  }catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}
+ }
+}

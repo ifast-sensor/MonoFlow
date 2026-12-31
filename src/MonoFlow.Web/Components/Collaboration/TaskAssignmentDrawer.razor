@@ -1,0 +1,53 @@
+@inject CollaborationService Service
+<EditDrawer Title="分配任务" Busy="busy" HasUnsavedChanges="()=>Fingerprint()!=baseline" Closed="Closed" Submit="Save" SaveLabel="确认分配任务" SaveDisabled="@(selected is null || !selected.Eligible || selected.RequiresMembership&&!addMember)">
+ <ChildContent><Feedback Error="@error"/><fieldset disabled="@busy">
+ <div class="form-grid">
+  @if(CanBusiness&&CanDelivery){<label>@T["任务类型"]<select aria-label='@T["任务类型"]' @bind="taskType" @bind:after="TypeChanged">
+   @if(CanBusiness){<option value="business">@T["商务待办"]</option>}
+   @if(CanDelivery){<option value="delivery">@T["交付事项"]</option>}
+  </select></label>}else{<p>@T[taskType=="delivery"?"交付事项":"商务待办"]</p>}
+
+ </div>
+ <p class="muted">@T[taskType=="delivery"?"交付任务无需金额权限，执行人需具备订单查看和交付处理权限。":"商务任务需具备单据查看、金额和待办处理权限。"]</p>
+ <p class="muted">@T["优先选择已有成员，也可搜索其他同事。"]</p>
+ <div class="actions"><input aria-label='@T["查找执行人"]' placeholder='@T["姓名或账号"]' @bind="query.Search" @bind:event="oninput" maxlength="100"/><button type="button" class="button" @onclick="Search">@T["查找人员"]</button></div>
+ @if(selected is not null){<p>@T["执行人"]：<strong>@selected.Person.Name · @selected.Person.Login</strong></p>}
+ <div class="table-wrap"><table><thead><tr><th>@T["姓名"]</th><th>@T["可分配状态"]</th><th>@T["操作"]</th></tr></thead><tbody>
+ @foreach(var candidate in candidates.Items){<tr><td>@candidate.Person.Name <small>@candidate.Person.Login</small></td><td>@T[candidate.Reason]</td><td><button type="button" class="button" disabled="@(!candidate.Eligible)" @onclick="()=>Select(candidate)">@T[selected?.Person.Id==candidate.Person.Id?"已选择":"选择"]</button></td></tr>}
+ </tbody></table></div>
+ @if(candidates.Total==0&&!busy){<p class="muted">@T["没有匹配的人员"]</p>}
+ <ListPager Total="candidates.Total" Page="candidates.Page" PageSize="candidates.PageSize" Busy="busy" PageChanged="Go" PageSizeChanged="Resize"/>
+ @if(selected?.RequiresMembership==true){
+  <label class="check"><input type="checkbox" @bind="addMember"/>@T[taskType=="delivery"?"同时加入交付经办人":"同时加入单据协作"]</label>
+  <p class="muted">@T["将以本次任务内容记录加入协作的原因。"]</p>
+ }
+ <div class="form-grid">
+  <label>@T["期限（可选）"]<DateInput aria-label='@T["待办期限"]' @bind-Value="due"/></label>
+  <label class="wide">@T["任务内容"]<input aria-label='@T["任务内容"]' @bind="title" @bind:event="oninput" maxlength="@(taskType=="delivery"?160:100)"/></label>
+  @if(taskType=="delivery"){<label class="wide">@T["交付说明"]<textarea aria-label='@T["交付说明"]' @bind="note" @bind:event="oninput" maxlength="2000"/></label>}
+ </div>
+ <p class="muted">@T["完成待办只记录处理结果；单据确认、签署和发货仍需各自办理。"]</p>
+ </fieldset></ChildContent>
+</EditDrawer>
+@code {
+ [Parameter,EditorRequired] public CollaborationInfo Info { get; set; } = default!;
+ [Parameter] public EventCallback Closed { get; set; }
+ [Parameter] public EventCallback Saved { get; set; }
+ bool CanBusiness=>CollaborationService.CanAssignTask(Info,"business");
+ bool CanDelivery=>CollaborationService.CanAssignTask(Info,"delivery");
+ string taskType="business",title="",note="",baseline="";DateOnly? due;TaskCandidate? selected;bool addMember,busy;string? error;
+ Guid key=Guid.NewGuid();ListQuery query=new();PageResult<TaskCandidate> candidates=new([],0,1,20);
+ string Fingerprint()=>System.Text.Json.JsonSerializer.Serialize(new{taskType,title,note,due,Assignee=selected?.Person.Id,addMember});
+ protected override async Task OnInitializedAsync(){taskType=CanBusiness?"business":"delivery";baseline=Fingerprint();await Find();}
+ async Task TypeChanged(){selected=null;addMember=false;query.Page=1;await Find();}
+ void Select(TaskCandidate candidate){selected=candidate;addMember=false;}
+ async Task Search(){query.Page=1;await Find();}
+ async Task Go(int page){query.Page=page;await Find();}
+ async Task Resize(int size){query.PageSize=size;await Search();}
+ async Task Find(){busy=true;error=null;try{candidates=await Service.TaskCandidatesAsync(Info.Document.Target,taskType,query);query.Page=candidates.Page;}catch(RuleViolation ex){candidates=new([],0,1,query.PageSize);error=ex.Message;}finally{busy=false;}}
+ async Task Save(){
+  if(busy||selected is null)return;busy=true;error=null;
+  try{await Service.AssignTaskAsync(new(Info.Document.Target,Info.Document.Version,key,taskType,selected.Person.Id,title,due,addMember,addMember?"分配任务："+title:"",taskType=="delivery"?note:""));await Saved.InvokeAsync();}
+  catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}
+ }
+}

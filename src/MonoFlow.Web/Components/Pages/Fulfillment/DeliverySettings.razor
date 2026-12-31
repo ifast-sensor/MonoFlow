@@ -1,0 +1,8 @@
+@page "/system/delivery"
+@attribute [Authorize]
+@inject ShipmentService Shipments
+<WorkspacePageTitle/><div class="heading"><div><h1>@T["业务设置"]</h1><p>@T["配置确认发货前必须满足的条件。"]</p></div></div><InternalTabs Busy="busy">
+<Feedback Error="@error" Success="@success" Busy="busy"/>
+@if(policy is not null){<section class="panel"><div class="panel-body"><label class="check"><input type="checkbox" @bind="policy.RequireSignedContract" disabled="@busy"/>@T["确认实际发货前，要求订单已有签署合同"]</label><p class="muted">@T["默认关闭。开启后确认发货时检查合同签署；历史发货不变，合同修订草稿不影响旧版签署记录。"]</p><button class="button primary" disabled="@busy" @onclick="Save">@T["保存发货条件"]</button></div></section>}
+</InternalTabs>
+@code{FulfillmentPolicy? policy;bool busy;string? error,success;protected override async Task OnInitializedAsync(){try{policy=await Shipments.PolicyAsync();}catch(RuleViolation ex){error=ex.Message;}}async Task Save(){if(busy||policy is null)return;busy=true;error=success=null;try{await Shipments.SavePolicyAsync(policy,Guid.NewGuid());policy=await Shipments.PolicyAsync();success="发货条件已保存";}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}}}

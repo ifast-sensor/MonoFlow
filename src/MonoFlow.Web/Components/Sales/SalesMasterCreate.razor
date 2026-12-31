@@ -1,0 +1,45 @@
+@inject WorkspaceService Workspace
+<EditDrawer @ref="drawer" Title="@(Products?"新建产品或服务":"新建客户")" Busy="busy" HasUnsavedChanges="()=>Dirty" Closed="Closed">
+ <ChildContent><div class="quick-master-create">
+  <Feedback Error="@error" Busy="busy"/>
+  @if(ready){<fieldset disabled="@(busy||saved is not null)"><div class="form-grid">
+   <label>@T[Products?"SKU 编码（选填）":"客户编码（选填）"]<input @bind="code" @bind:event="oninput" @bind:after="()=>codeError=null" @onblur="CheckCode" maxlength="60" autocomplete="off" placeholder='@(Products?null:T["留空自动生成"])'/>@if(!Products){<span class="muted">@T.Format("留空按年份自动编号，例如 {0}","C"+BusinessDate.Today.Year+"0001")</span>}@if(codeError is not null){<span class="error-text">@T[codeError]</span>}</label>
+   <label>@T[Products?"名称":"客户名称"] *<input @bind="name" @bind:event="oninput" maxlength="120"/></label>
+   @if(Products){
+    <label>@T["类型"]<select @bind:get="kind" @bind:set="ChangeKind"><option value="goods">@T["实物"]</option><option value="service">@T["服务"]</option></select></label>
+    <div class="category-field"><label>@T["产品分类"] *<select @bind="category"><option value="@Guid.Empty">@T["请选择分类"]</option>@foreach(var c in categories.Where(c=>c.Active)){<option value="@c.Id">@c.Name</option>}</select></label><button type="button" class="text-link" @onclick="()=>addingCategory=!addingCategory">@T["＋ 新建分类"]</button>
+     @if(addingCategory){<div class="quick-category-entry"><label>@T["分类名称"]<input @bind="categoryName" @bind:event="oninput" maxlength="80"/></label><button type="button" class="button" data-quick-category-save disabled="@(busy||string.IsNullOrWhiteSpace(categoryName))" @onclick="CreateCategory">@T["保存分类"]</button></div>}
+    </div>
+    <label>@T["单位"]<select @bind="unit">@foreach(var value in ProductUnits.All){<option value="@value">@T[value]</option>}</select></label>
+    @if(kind==ProductKinds.Goods){<ProductBrandSelect Items="brands" @bind-Value="brandId" Label="默认厂商／品牌"/>}
+    <div class="wide"><ProductTagEditor @ref="tagEditor" @bind-Value="tags"/></div>
+    <label>@T["价格口径"]<select @bind="priceBasis"><option value="inclusive">@T["含税"]</option><option value="exclusive">@T["未税"]</option></select></label><label>@T["税率 %"]<input type="number" min="0" max="100" step="0.01" @bind="taxRate" @bind:event="oninput" placeholder='@T[priceBasis==PricingCalculator.Inclusive?"必填":"未指定"]'/></label><label class="wide">@T["默认 SKU 单价 / CNY"] *<input type="number" step="0.000001" min="0" max="999999999999" @bind="price" @bind:event="oninput"/><span class="muted">@T["为默认 SKU 建立起订数量 1 的价目，保存后可直接加入单据。"]</span></label>
+   }else{
+    <label class="wide">@T["客户类型"]<select @bind="customerType">@foreach(var value in new[]{"企业","个人","其他"}){<option value="@value">@T[value]</option>}</select></label>
+    <label>@T["联系人姓名（选填）"]<input @bind="contact" @bind:event="oninput" maxlength="80"/></label>
+    <label>@T["联系电话（选填）"]<input @bind="phone" @bind:event="oninput" maxlength="50"/></label>
+    <label class="wide">@T["联系邮箱（选填）"]<input @bind="email" @bind:event="oninput" maxlength="160"/></label>
+   }
+  </div></fieldset>}
+ </div></ChildContent>
+ <Footer><button type="button" class="button" disabled="@busy" @onclick="()=>drawer!.RequestClose()">@T["取消"]</button><button type="button" class="button primary" data-quick-save disabled="@(!ready||busy||saved is null&&!Valid)" @onclick="Save">@T[Products?"保存并加入明细":"保存并选择客户"]</button></Footer>
+</EditDrawer>
+@code{
+ [Parameter]public bool Products{get;set;}
+ [Parameter]public string InitialName{get;set;}="";
+ [Parameter]public EventCallback<PickerItem> Saved{get;set;}
+ [Parameter]public EventCallback Closed{get;set;}
+ ProductTagEditor? tagEditor;EditDrawer? drawer;bool ready,busy,addingCategory;string? error,codeError;string kind=ProductKinds.Goods;string code="",name="",unit="台",customerType="企业",contact="",phone="",email="",categoryName="",baseline="";Guid category;string[] tags=[];decimal? price,taxRate=ProductKinds.DefaultTaxRate(ProductKinds.Goods);string priceBasis=PricingCalculator.Inclusive;Guid key=Guid.NewGuid();PickerItem? saved;IReadOnlyList<Category> categories=[];
+ IReadOnlyList<ProductBrand> brands=[];Guid? brandId;
+ void ChangeKind(string? value){if(value is null)return;if(taxRate==ProductKinds.DefaultTaxRate(kind))taxRate=ProductKinds.DefaultTaxRate(value);kind=value;}
+ bool Valid=>codeError is null&&!string.IsNullOrWhiteSpace(name)&&(!Products||category!=Guid.Empty&&price is not null&&(priceBasis!=PricingCalculator.Inclusive||taxRate is not null));
+ async Task CheckCode(){if(Products||busy||saved is not null)return;var entered=code;try{var normalized=await Workspace.CheckCustomerCodeAsync(key,entered);if(code==entered){code=normalized;codeError=null;}}catch(RuleViolation ex){if(code==entered)codeError=ex.Message;}}
+ string Fingerprint()=>System.Text.Json.JsonSerializer.Serialize(new{kind,code,name,unit,customerType,contact,phone,email,category,price,priceBasis,taxRate,categoryName,tags,brandId});
+ bool Dirty=>saved is null&&baseline.Length>0&&(Fingerprint()!=baseline||tagEditor?.HasPendingText==true);
+ protected override async Task OnInitializedAsync(){name=InitialName.Trim();try{if(Products){categories=await Workspace.CategoriesAsync();brands=await Workspace.ProductBrandsAsync();brandId=brands.SingleOrDefault(b=>b.Active&&b.Default)?.Id;if(categories.Count(c=>c.Active)==1)category=categories.Single(c=>c.Active).Id;}ready=true;}catch(RuleViolation ex){error=ex.Message;}baseline=Fingerprint();}
+ async Task CreateCategory(){if(busy)return;busy=true;error=null;try{var c=new Category{Name=categoryName};await Workspace.SaveCategoryAsync(c);categories=await Workspace.CategoriesAsync();category=c.Id;addingCategory=false;categoryName="";}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}}
+ async Task Save(){if(busy||!ready||saved is null&&!Valid||tagEditor is not null&&!await tagEditor.CommitAsync())return;busy=true;error=null;try{
+  if(saved is null){if(Products){var id=await Workspace.CreateSalesProductAsync(key,new("",name,category,unit,priceBasis==PricingCalculator.Inclusive?null:price){GrossUnitPrice=priceBasis==PricingCalculator.Inclusive?price:null,TaxRate=taxRate,Kind=kind,Tags=tags,SkuCode=code,BrandId=kind==ProductKinds.Goods?brandId:null});var p=await Workspace.ProductAsync(id);var sku=(await Workspace.SpecificationsAsync(id)).Single(s=>s.IsDefault);saved=new(p.Id,sku.Code,p.Name){SpecificationId=sku.Id,SpecificationVersion=sku.Version,SpecificationName=sku.Name,Brand=sku.Brand};}else{var id=await Workspace.CreateSalesCustomerAsync(key,new(code,name,customerType,contact,phone,email));var c=await Workspace.CustomerAsync(id);saved=new(c.Id,c.Code,c.Name);}}
+  await Saved.InvokeAsync(saved);
+ }catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}}
+}

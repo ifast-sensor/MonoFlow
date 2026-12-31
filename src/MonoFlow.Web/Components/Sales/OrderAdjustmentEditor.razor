@@ -1,0 +1,34 @@
+@inject SalesService Sales
+<button type="button" class="button" disabled="@(Disabled||busy)" @onclick="Open">@T["调整订单资料"]</button>
+@if(draft is null&&error is not null){<Feedback Error="@error"/>}
+@if(draft is not null){
+<DocumentActionDialog Title="调整订单资料" Error="@error" Busy="busy" Closed="Close">
+ @if(preview is null){
+ <p class="muted">@T["可调整说明、分组和未履约行的定制项；产品或 SKU 录错请用「纠正录入」，统一核对所有关联单据。"]</p>
+ <fieldset disabled="@busy"><label>@T["业务标题"]<input maxlength="120" @bind="draft.Title"/></label>
+ @foreach(var line in draft.Lines){var original=Document.Lines.Single(l=>l.Id==line.Id);var index=draft.Lines.IndexOf(line);
+ <section @key="line.Id"><h3>@(index+1)</h3><SpecificationSummary ProductName="@original.ProductName" ProductCode="@original.ProductCode" Json="@original.SpecificationJson"/>
+ <label>@T["明细说明"]<textarea maxlength="2000" @bind="line.Description"/></label><label>@T["分组"]<input maxlength="80" @bind="line.GroupName"/></label>
+ <fieldset disabled="@(original.FulfilledQuantity>0||original.TerminatedQuantity>0)">
+ <LineCustomizationEditor Values="line.CustomSpecifications" ValuesChanged="v=>line.CustomSpecifications=v"/></fieldset>
+ <div class="actions"><button type="button" class="button" disabled="@(index==0)" @onclick="()=>Move(index,-1)">@T["上移"]</button><button type="button" class="button" disabled="@(index==draft.Lines.Count-1)" @onclick="()=>Move(index,1)">@T["下移"]</button></div></section>
+ }
+ <label>@T["变更原因"]<textarea maxlength="1000" @bind="draft.AdjustmentReason"/></label>
+ <label>@T["原约定依据"]<textarea maxlength="2000" @bind="draft.AdjustmentBasis"/></label></fieldset>
+ <div class="actions"><button type="button" class="button primary" disabled="@busy" @onclick="Preview">@T["核对修改"]</button><button type="button" class="button" disabled="@busy" @onclick="Close">@T["取消"]</button></div>
+ }else{
+ <OrderAdjustmentChanges Preview="preview"/>
+ <div class="actions"><button type="button" class="button primary" disabled="@busy" @onclick="Save">@T["确认保存单据修改"]</button><button type="button" class="button" disabled="@busy" @onclick="()=>preview=null">@T["返回修改"]</button></div>
+ }
+</DocumentActionDialog>}
+@code{
+ [Parameter,EditorRequired]public SalesDocument Document{get;set;}=null!;[Parameter]public bool Disabled{get;set;}[Parameter]public EventCallback Changed{get;set;}
+
+ OrderDraft? draft;CommercialUpdatePreview? preview;string? error;bool busy;Guid key;
+
+ void Open(){if(Disabled||busy)return;busy=true;error=null;preview=null;key=Guid.NewGuid();try{draft=SalesService.AdjustmentDraft(Document);}catch(RuleViolation ex){error=ex.Message;draft=null;}finally{busy=false;}}
+ void Close(){if(!busy){draft=null;preview=null;error=null;}}
+ void Move(int index,int delta){if(draft is null)return;var line=draft.Lines[index];draft.Lines.RemoveAt(index);draft.Lines.Insert(index+delta,line);}
+ async Task Preview(){if(busy||draft is null)return;busy=true;error=null;try{preview=await Sales.PreviewOrderAdjustmentAsync(draft);}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}}
+ async Task Save(){if(busy||draft is null||preview is null)return;busy=true;error=null;try{await Sales.SaveOrderDraftAsync(draft,key);draft=null;preview=null;await Changed.InvokeAsync();}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}}
+}

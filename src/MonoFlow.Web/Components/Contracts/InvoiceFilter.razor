@@ -1,0 +1,9 @@
+<label>@T["开票状态"]<select value="@Value" @onchange='e=>ValueChanged.InvokeAsync(e.Value?.ToString()??"all")'>
+ <option value="all">@T["全部"]</option><option value="none">@T["未登记开票"]</option>
+ <option value="partial">@T["部分开票"]</option><option value="full">@T["已全额开票"]</option>
+ <option value="outstanding">@T["尚有可开金额"]</option><option value="unknown">@T["待核实"]</option>
+</select></label>
+@code {
+ [Parameter]public string Value{get;set;}="all";
+ [Parameter]public EventCallback<string> ValueChanged{get;set;}
+}

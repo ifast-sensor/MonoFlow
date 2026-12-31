@@ -1,0 +1,2 @@
+.contact-overview{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:8px 16px;padding:2px 0}
+.contact-overview .text-button{white-space:nowrap;flex-shrink:0}

@@ -1,0 +1,25 @@
+@page "/system/signing-parties"
+@attribute [Authorize]
+@inject SigningPartyService Service
+<WorkspacePageTitle/>
+<div class="heading"><div><h1>@T["业务设置"]</h1><p>@T["维护合同公司资料；默认主体也用于报价和发货文件，历史文件保留原资料。"]</p></div></div>
+<InternalTabs Busy="busy">
+<Feedback Error="@(editing is null?error:null)" Success="@success" Busy="@(busy&&editing is null)"/>
+@if(allowed){
+<section class="panel"><div class="panel-head"><h2>@T["我方签约主体"]</h2><button class="button primary" disabled="@(busy||editing is not null)" @onclick="New">@T["新增签约主体"]</button></div>
+@if(items.Count==0&&error is null){<EmptyState Title="尚未配置签约主体" Description="添加常用公司资料，并设置默认主体；合同可选择主体，报价和发货使用默认出具公司。"/>}
+else{<div class="table-wrap"><table><thead><tr><th>@T["主体简称"]</th><th>@T["公司全称"]</th><th>@T["默认签署人"]</th><th>@T["状态"]</th><th class="right">@T["操作"]</th></tr></thead><tbody>@foreach(var p in items){<tr><td class="text-cell">@p.Label @if(p.Default){<span class="tag green">@T["默认"]</span>}</td><td class="text-cell">@p.Profile.Name</td><td class="nowrap">@p.Profile.Signer</td><td class="nowrap">@T[p.Active?"启用":"停用"]</td><td class="right nowrap"><button class="button" disabled="@(busy||editing is not null)" @onclick="()=>Edit(p)">@T["编辑"]</button></td></tr>}</tbody></table></div>}
+</section>
+@if(editing is not null){<EditDrawer Title="@(editing.Version==0?"新增签约主体":"编辑签约主体")" Busy="busy" HasUnsavedChanges="()=>Fingerprint()!=baseline" Closed="()=>editing=null" FormId="signing-party-editor" SaveLabel="保存签约主体"><ChildContent><Feedback Error="@error"/><form id="signing-party-editor" @onsubmit="Save" @onsubmit:preventDefault><fieldset disabled="@busy">
+<div class="form-grid"><label>@T["主体简称"]<input aria-label='@T["主体简称"]' @bind="editing.Label" maxlength="80" required @bind:event="oninput"/></label><label>@T["公司全称"]<input aria-label='@T["公司全称"]' @bind="profile.Name" maxlength="160" required @bind:event="oninput"/></label><label>@T["英文名称"]<input @bind="profile.EnglishName" maxlength="160" @bind:event="oninput"/></label><label>@T["统一社会信用代码"]<input @bind="profile.TaxNumber" maxlength="160" @bind:event="oninput"/></label><label class="wide">@T["公司地址"]<input @bind="profile.Address" maxlength="500" @bind:event="oninput"/></label><label>@T["联系人"]<input @bind="profile.Contact" maxlength="160" @bind:event="oninput"/></label><label>@T["联系电话"]<input @bind="profile.Phone" maxlength="160" @bind:event="oninput"/></label><label>@T["联系邮箱"]<input @bind="profile.Email" maxlength="160" @bind:event="oninput"/></label><label>@T["法定代表人"]<input @bind="profile.LegalRepresentative" maxlength="160" @bind:event="oninput"/></label><label>@T["默认签署人"]<input aria-label='@T["默认签署人"]' @bind="profile.Signer" maxlength="160" @bind:event="oninput"/></label><label>@T["签署人职务"]<input @bind="profile.SignerTitle" maxlength="160" @bind:event="oninput"/></label></div>
+<h3>@T["收款资料"]</h3><div class="form-grid"><BankDetailsFields Editable="true" @bind-AccountName="profile.AccountName" @bind-BankName="profile.BankName" @bind-BankAccount="profile.BankAccount" @bind-BankCode="profile.BankCode"/></div>
+<div class="form-check-row"><label class="check"><input type="checkbox" @bind="editing.Active"/>@T["启用"]</label><label class="check"><input type="checkbox" @bind="editing.Default"/>@T["设为默认签约主体"]</label></div><p class="muted">@T["停用后不再供新合同选择或新文件使用；历史合同与已生成文件继续保留原资料。"]</p></fieldset></form></ChildContent></EditDrawer>}
+}
+</InternalTabs>
+@code{
+ IReadOnlyList<SigningParty> items=[];SigningParty? editing;SigningPartyProfile profile=new();bool allowed,busy;string? error,success;string baseline="";string Fingerprint()=>System.Text.Json.JsonSerializer.Serialize(new{editing,profile});
+ protected override async Task OnInitializedAsync(){try{items=await Service.ListAsync(true);allowed=true;}catch(RuleViolation ex){error=ex.Message;}}
+ void New(){editing=new(){Default=items.Count==0};profile=new();error=success=null;baseline=Fingerprint();}
+ void Edit(SigningParty p){editing=new(){Id=p.Id,Version=p.Version,Label=p.Label,Active=p.Active,Default=p.Default};profile=p.Profile;error=success=null;baseline=Fingerprint();}
+ async Task Save(){if(busy||editing is null)return;busy=true;error=success=null;try{editing.Profile=profile;await Service.SaveAsync(editing,Guid.NewGuid());items=await Service.ListAsync(true);editing=null;success="签约主体已保存。";}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}}
+}

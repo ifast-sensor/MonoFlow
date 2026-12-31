@@ -1,0 +1,13 @@
+<div class="sales-line-specification">
+<label class="check"><input type="checkbox" checked="@(Values is not null)" @onchange="Toggle"/> @T["本单定制项"]</label>
+@if(Values is not null)
+{
+    <small class="muted">@T["只填本次调整的属性，同名覆盖基础规格；数量另填。"]</small>
+    <SpecificationEditor Values="Values" Compact="true"/>
+}
+</div>
+@code {
+    [Parameter] public List<SpecificationValue>? Values {get;set;}
+    [Parameter] public EventCallback<List<SpecificationValue>?> ValuesChanged {get;set;}
+    Task Toggle(ChangeEventArgs e)=>ValuesChanged.InvokeAsync(e.Value is true?[new()]:null);
+}

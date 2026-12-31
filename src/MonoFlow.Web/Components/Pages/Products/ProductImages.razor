@@ -1,0 +1,24 @@
+@page "/products/{Id:guid}/images"
+@attribute [Authorize]
+@inject WorkspaceService Service
+<PageTitle>@T["产品图片 | 易单"]</PageTitle>
+<div class="heading"><div><h1>@product?.Name</h1><p class="muted">@T["产品编码"] · @product?.Code</p></div><a class="button" href="products">@T["返回产品"]</a></div><InternalTabs Busy="busy">
+<Feedback Error="@error" Success="@success" Busy="busy"/>
+@if(product is not null){<section class="panel"><div class="panel-head"><h2>@T["产品图片"]<small>@T["型号通用图"] @images.Count(i=>i.IsShared) / 8 · @T["规格识别图"] @images.Count(i=>!i.IsShared) / 100</small></h2><button class="button" @onclick="Load" disabled="@busy">@T["重新加载"]</button></div><div class="panel-body">@if(canWrite){<label class="upload-box">@T[(busy?"正在处理图片…":"选择图片，可一次选择多张")]<InputFile OnChange="Upload" multiple accept="image/png,image/jpeg" disabled="@(busy||images.Count(i=>i.IsShared)>=8)" aria-label='@T["上传产品图片"]'/></label><p class="muted">@T["支持 JPEG、PNG，每张上传最多 50 MB，自动优化后保存；只保留处理后的图片。移除保留历史文件和已有备份。"]</p>}
+@if(images.Count==0){<EmptyState Title="尚未上传图片"/>}else{<div class="product-gallery">@foreach(var image in images){<article class="image-card" @key="image.Id"><a href="@($"/media/products/{image.Id}")" target="_blank" rel="noopener"><img src="@($"/media/products/{image.Id}")" alt="@(image.Caption.Length>0?image.Caption:T["产品图片"])"/></a><div class="image-fields">@if(!image.IsShared){<span class="tag">@T["规格识别图"]</span>}@if(image.IsCover){<span class="tag green">@T["封面"]</span>}@if(specifications.Any(s=>s.ImageId==image.Id)){<small>@T["使用规格"]：@string.Join("、",specifications.Where(s=>s.ImageId==image.Id).Select(s=>s.Code))</small>}<label>@T["图片说明"]<input aria-label='@T["图片说明"]' @bind="image.Caption" maxlength="200" disabled="@(!canWrite||busy)"/></label><label>@T["显示顺序"]<input aria-label='@T["图片顺序"]' type="number" min="0" max="9999" @bind="image.SortOrder" disabled="@(!canWrite||busy)"/></label>@if(canWrite){<div class="actions"><button class="button" @onclick='()=>Change(image,"update")' disabled="@busy">@T["保存说明"]</button>@if(!image.IsCover&&image.IsShared){<button class="button" @onclick='()=>Change(image,"cover")' disabled="@busy">@T["设为封面"]</button>}<button class="button danger" @onclick='()=>Change(image,"remove")' disabled="@busy">@T["移除"]</button></div>}</div></article>}</div>}</div></section>}
+</InternalTabs>
+@code {
+    [Parameter]public Guid Id{get;set;} Product? product;IReadOnlyList<ProductImage> images=[];IReadOnlyList<ProductSpecification> specifications=[];bool canWrite,busy;string? error,success;
+    protected override Task OnParametersSetAsync()=>Load();
+    async Task Load(){error=success=null;try{canWrite=(await Service.MeAsync()).Has("product.write");product=await Service.ProductAsync(Id);images=await Service.ImagesAsync(Id);specifications=await Service.SpecificationsAsync(Id);}catch(RuleViolation ex){product=null;error=ex.Message;}}
+    async Task Upload(InputFileChangeEventArgs e)
+    {
+        if(product is null||busy)return;busy=true;error=success=null;var completed=0;
+        try{
+            var files=e.GetMultipleFiles(8);if(files.Count+images.Count(i=>i.IsShared)>8)throw new RuleViolation("上传后不能超过 8 张图片。");
+            foreach(var f in files){await using var stream=f.OpenReadStream(FileUploadLimits.MaximumBytes);await Service.UploadImageAsync(Id,product.Version,stream,Path.GetFileNameWithoutExtension(f.Name));completed++;product=await Service.ProductAsync(Id);}
+            images=await Service.ImagesAsync(Id);success=$"已上传 {completed} 张图片";
+        }catch(Exception ex)when(ex is RuleViolation or IOException or InvalidOperationException){error=$"已上传 {completed} 张。"+(ex is RuleViolation?ex.Message:"文件数量、大小或读取过程不符合要求，请重新选择。");product=await Service.ProductAsync(Id);images=await Service.ImagesAsync(Id);specifications=await Service.SpecificationsAsync(Id);}finally{busy=false;}
+    }
+    async Task Change(ProductImage image,string action){if(product is null||busy)return;busy=true;error=success=null;try{await Service.ChangeImageAsync(Id,image.Id,product.Version,action,image.Caption,image.SortOrder);await Load();success="图片已更新";}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}}
+}

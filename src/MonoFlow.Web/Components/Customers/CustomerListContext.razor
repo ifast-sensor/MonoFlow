@@ -1,0 +1,8 @@
+@inject WorkspaceService Workspace
+@if(CustomerId is Guid id){<p class="customer-list-context"><span>@T["客户"]：@if(customer is not null){<a class="text-link" href="customers/@id">@customer.Name</a>}else{@T["指定客户"]}</span> <a class="text-link" href="@ClearHref">@T["查看全部客户记录"]</a></p>}
+@code{
+    [Parameter] public Guid? CustomerId {get;set;}
+    [Parameter,EditorRequired] public string ClearHref {get;set;}="";
+    Guid? loaded;Customer? customer;
+    protected override async Task OnParametersSetAsync(){if(loaded==CustomerId)return;loaded=CustomerId;customer=null;if(CustomerId is Guid id){try{customer=await Workspace.CustomerAsync(id);}catch(RuleViolation){}}}
+}

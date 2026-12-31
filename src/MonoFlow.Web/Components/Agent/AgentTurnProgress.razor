@@ -1,0 +1,91 @@
+@{
+ // 插话是用户消息，不是新的执行阶段；状态和阶段答复都以实际执行为准。
+ var executions=Turns.Where(t=>t.InvokeAgent).ToArray();var current=executions.LastOrDefault();
+ var heading=AgentProgressHeading.Resolve(Events,Running,Failed,Streaming,key=>T[key],PendingConfirmation,current?.Id);
+ // 模型已答复也可能未保存。只看本次点击对应的首条提交回执，避免把后续调用的结果算到原卡上。
+ if(!Running&&!Failed&&!PendingConfirmation&&current?.ContinuationProposalId is not null&&
+    Events.FirstOrDefault(e=>e.TurnId==current.Id&&e.Kind=="tool_completed"&&e.Tool=="commit_proposal") is {Status:"blocked",Summary:{} blocked})
+  heading=new(T.Format(blocked.Key,blocked.Values.Cast<object?>().ToArray()),"");
+ var hasThoughts=Events.Any(e=>e.Kind=="reasoning"&&(LoadDetails is not null||e.Text.Length>0));var thinking=heading.Thinking&&hasThoughts;var hasSteps=executions.Length>1||Events.Any(e=>e.Kind is "tool_started" or "commentary" or "document_progress" or "budget"||e.Kind=="participation"&&e.Status!="running"||e.Kind=="native_tool"&&e.Tool!="web_citation");
+}
+@if(hasThoughts){
+ <AgentEventPanel Part="AgentEventPart.Thoughts" Load="LoadDetails" Revision="@Revision" Context="panel">
+ <details class="agent-thinking" open="@panel.Expanded"><summary @onclick="panel.Toggle" @onclick:preventDefault="panel.Deferred"><span class="agent-status-line">@if(heading.Thinking){<BusySpinner/>}<span class="agent-status-text" role="status">@T[heading.Thinking?"正在思考…":"思考过程"]</span></span></summary>
+  @if(panel.ShowBody){<div class="thinking-text">@Thoughts(panel.Details?.Events??Events)</div>}else if(panel.Expanded){@panel.Feedback}
+ </details>
+ </AgentEventPanel>
+}
+@if((Events.Count>0||Running||executions.Length>1)&&(!thinking||hasSteps))
+{
+ <AgentEventPanel Part="AgentEventPart.Progress" Load="LoadDetails" Revision="@Revision" Context="panel">
+ <details class="agent-progress" open="@(Running||panel.Expanded)">
+  <summary class="agent-status-line" @onclick="panel.Toggle" @onclick:preventDefault="panel.Deferred">@if(heading.Processing&&!thinking){<BusySpinner/>}else{<span class="progress-dot" aria-hidden="true"></span>}@if(!thinking&&heading.Source == "确认"){<span class="progress-source">@T[heading.Source]</span>}<span class="agent-status-text" role="status">@(thinking?T["处理过程"]:heading.Title)</span>@if(!thinking){<small class="progress-caption">@T["处理过程"]</small>}</summary>
+  @if(panel.ShowBody){var history=panel.Details?.Events??Events;
+  @foreach(var turn in executions){var steps=history.Where(e=>e.TurnId==turn.Id).OrderBy(e=>e.Sequence).ToArray();var ordinals=ParallelOrdinals(steps);var completed=steps.Where(e=>e.Kind=="tool_completed").Select(e=>(e.Tool,AgentProgressHeading.CallKey(e))).ToHashSet();
+  <section class="progress-stage" @key="turn.Id" data-turn-id="@turn.Id">
+  @if(executions.Length>1){<p class="progress-stage-heading"><span>@AgentProgressHeading.StageTitle(turn,Array.IndexOf(executions,turn)+1,steps,key=>T[key])</span><small>@turn.CreatedAt.ToLocalTime().ToString("HH:mm:ss")</small></p>}
+  <ol role="list">
+   @foreach(var item in steps.Where(e=>e.Kind is "tool_started" or "budget"||e.Kind=="participation"&&e.Status!="running"||e.Kind=="commentary"&&!string.Equals(e.Text.Trim(),turn.Answer.Trim(),StringComparison.Ordinal)||e.Kind=="native_tool"&&e.Tool!="web_citation"&&e.Sequence==steps.Last(x=>x.Kind=="native_tool"&&x.Round==e.Round&&x.NativeId==e.NativeId).Sequence||e.Kind=="document_progress"&&!completed.Contains((e.Tool,AgentProgressHeading.CallKey(e)))&&e.Sequence==steps.Last(x=>x.Kind=="document_progress"&&x.Round==e.Round).Sequence))
+   {
+    var end=steps.LastOrDefault(e=>e.Round==item.Round&&e.Tool==item.Tool&&AgentProgressHeading.CallKey(e)==AgentProgressHeading.CallKey(item)&&e.Kind=="tool_completed");
+    var status=StepStatus(item,end,turn);
+    <li class="@(item.Kind=="commentary"?"progress-commentary":"")">
+     <span class="step-icon">@if(heading.Processing&&turn.Id==current?.Id&&status=="处理中"&&item.Kind is not("commentary" or "participation")){<BusySpinner/>}else{<Icon Name="@EventIcon(item)" />}</span>
+     <div class="step-content">
+     @if(item.Kind=="commentary"){<div class="agent-answer">@((MarkupString)AgentAnswerMarkdown.RenderStable(item.Text))</div>}
+     else{<span>@Label(AgentProgressHeading.WithResult(item,end),ordinals)</span>@if(item.Kind!="participation"){<small>@T[status]@Duration(end)</small>}}
+     @if((item.Kind=="native_tool"?item.Summary:item.Kind=="tool_started"?end?.Summary??HistoricalSummary(item,history):null) is AgentProgressSummary detail){<p class="progress-summary">@T.Format(detail.Key,detail.Values.Cast<object?>().ToArray())</p>}
+     else if(item.Kind=="tool_started"&&end is not null&&end.Status!="completed"){<p class="progress-summary">@T[end.Text]</p>}
+     </div>
+    </li>
+   }
+  </ol>
+  @if(turn.Id!=current?.Id){
+   @if(turn.Answer.Length>0){<div class="progress-stage-answer"><small>@T["阶段答复"]</small><div class="agent-answer">@((MarkupString)AgentAnswerMarkdown.RenderStable(turn.Answer))</div></div>}
+   @if(turn.Error.Length>0){<p class="error">@turn.Error</p>}
+  }
+  </section>}
+  }else if(panel.Expanded){@panel.Feedback}
+ </details>
+ </AgentEventPanel>
+}
+@code{
+ [Parameter]public Func<AgentEventPart,Task<AgentEventDetails>>? LoadDetails{get;set;}
+ [Parameter]public string Revision{get;set;}="";
+ [Parameter]public IReadOnlyList<AgentProgressEvent> Events{get;set;}=[];
+ [Parameter]public IReadOnlyList<AgentTurn> Turns{get;set;}=[];
+ [Parameter]public bool Running{get;set;}
+ [Parameter]public bool Failed{get;set;}
+ [Parameter]public bool PendingConfirmation{get;set;}
+ [Parameter]public bool Streaming{get;set;}
+ static string Thoughts(IReadOnlyList<AgentProgressEvent> events)=>string.Join("\n\n",events.Where(e=>e.Kind=="reasoning").GroupBy(e=>(e.TurnId,e.Round)).Select(g=>g.OrderBy(e=>e.Sequence).ThenBy(e=>e.CreatedAt).Last().Text));
+ static string StepStatus(AgentProgressEvent item,AgentProgressEvent? end,AgentTurn turn)=>(item.Kind=="budget"?"failed":item.Kind=="native_tool"?item.Status:end?.Status) switch{"completed"=>"完成","needs_input"=>"信息待补充","invalid_arguments"=>"填写待修正","product_not_found"=>"型号未找到","blocked"=>"未执行","temporarily_unavailable"=>"暂时不可用","timeout"=>"超时","failed"=>"失败",_=>turn.State=="running"?"处理中":"未完成"};
+ AgentProgressSummary? HistoricalSummary(AgentProgressEvent item,IReadOnlyList<AgentProgressEvent> events)
+ {
+  var source=events.LastOrDefault(e=>e.TurnId==item.TurnId&&e.Kind=="sources"&&e.Round==item.Round&&e.Tool==item.Tool);
+  if(source is null)return null;
+  var names=source.Products.Select(p=>p.Name).Concat(source.Customers.Select(c=>c.Name)).Concat(source.Documents.Select(d=>d.Number)).Concat(source.KnowledgeDocuments.Select(d=>d.Title)).Concat(source.Files.Select(f=>f.Filename)).Concat(source.Knowledge.Select(k=>k.Title)).Distinct().Take(3).Select(n=>ConversationText.Compact(n,80)).ToArray();
+  return names.Length>0?new("本步已取得来源：{0}。",string.Join("、",names)):null;
+ }
+ string EventText(AgentProgressEvent e)=>e.Kind=="native_tool"?T[(e.Tool,e.Status) switch{("web_search","completed")=>"互联网搜索完成",("web_read","completed")=>"网页读取完成",(_,"failed")=>"联网查询失败",_=>e.Text}]:e.Kind=="document_progress"?T.Format("读取附件：{0}/{1} 页",e.Page,e.Total):e.Kind is "tool_started" or "tool_completed"?AgentProgressHeading.ToolTitle(e,key=>T[key]):T[e.Text];
+ // Parallel calls of one tool would otherwise render as identical rows, so number them by batch order.
+ static Dictionary<int,(int Rank,int Total)> ParallelOrdinals(AgentProgressEvent[] steps)
+ {
+  var ranks=new Dictionary<int,(int Rank,int Total)>();
+  foreach(var group in steps.Where(e=>e.Kind=="tool_started").GroupBy(e=>e.Tool).Where(g=>g.Count()>1))
+  {var calls=group.ToArray();for(var i=0;i<calls.Length;i++)ranks[calls[i].Sequence]=(i+1,calls.Length);}
+  return ranks;
+ }
+ string Label(AgentProgressEvent e,Dictionary<int,(int Rank,int Total)> ranks)=>ranks.TryGetValue(e.Sequence,out var rank)?EventText(e)+" "+rank.Rank+"/"+rank.Total:EventText(e);
+ string Duration(AgentProgressEvent? end)=>end?.DurationMs is not {} ms||ms<100?"":" · "+T.Format("{0} 秒",ms>=10000?(ms/1000).ToString(System.Globalization.CultureInfo.InvariantCulture):(ms/1000)+"."+ms%1000/100);
+ static string EventIcon(AgentProgressEvent e)=>e.Kind switch{
+  "commentary"=>"message","budget"=>"warning","document_progress"=>"quote",
+  _=>e.Tool switch{
+   "web_search"=>"search","web_read"=>"quote","inspect_conversation_page"=>"image","generate_document_output"=>"output","discard_proposal"=>"undo","usage_help"=>"knowledge",
+   var tool when tool.StartsWith("search_")||tool.StartsWith("list_")=>"search",
+   var tool when tool.StartsWith("read_")||tool.StartsWith("get_")=>"quote",
+   var tool when tool.StartsWith("prepare_")=>"edit",
+   _=>"activity"
+  }
+ };
+}

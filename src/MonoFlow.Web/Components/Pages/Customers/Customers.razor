@@ -1,0 +1,63 @@
+@inherits WorkspaceListComponentBase<CustomerQuery>
+@page "/customers"
+@attribute [Authorize]
+@inject WorkspaceService Service
+<WorkspacePageTitle/>
+<div class="heading"><div><h1>@T[WorkspaceTabs.Module("customers").Title]</h1><p>@T["客户档案、联系人与收货地址"]</p></div>@if(actor?.Has("customer.write")==true){<button type="button" class="button primary" disabled="@busy" @onclick="()=>OpenEditor(null)">@T["＋ 新建客户"]</button>}</div>
+<Feedback Error="@error" Busy="busy"/>
+<section class="panel">
+<form @onsubmit="Search" @onsubmit:preventDefault><fieldset disabled="@busy" class="filters list-filters">
+<label class="filter-search">@T["搜索"]<input class="search" aria-label='@T["搜索客户"]' placeholder='@T["客户名称、编码或业务描述"]' @bind="query.Search" @bind:event="oninput" maxlength="100"/></label>
+@if(CanSeeReceipts){<ReceiptFilter @bind-Value="query.CollectionStatus"/>}
+<label>@T["状态"]<select aria-label='@T["客户状态"]' @bind="query.Status"><option value="all">@T["全部状态"]</option><option value="active">@T["启用"]</option><option value="inactive">@T["停用"]</option></select></label>
+<label>@T["类型"]<select aria-label='@T["客户类型筛选"]' @bind="query.Type"><option value="">@T["全部类型"]</option><option value="企业">@T["企业"]</option><option value="个人">@T["个人"]</option><option value="其他">@T["其他"]</option></select></label>
+<label>@T["与我关系"]<select aria-label='@T["与我关系"]' @bind="query.Relation"><option value="all">@T["授权范围内全部"]</option><option value="owner">@T["我负责的"]</option><option value="collaborator">@T["我协作的"]</option></select></label>
+<label>@T["排序"]<select aria-label='@T["客户排序"]' @bind="query.Sort"><option value="updated">@T["最近更新"]</option><option value="code">@T["客户编码"]</option><option value="name">@T["客户名称"]</option></select></label>
+<button class="button primary" type="submit">@T["查询"]</button><button class="button" type="button" @onclick="Reset">@T["重置"]</button>
+</fieldset></form>
+<BusinessSearchStatus Mode="@result.SearchMode"/>
+<ListDeleteActions Kind="customer" Selection="selection" Changed="RefreshSelection" Deleted="Load" Actor="actor"/>
+<div class="table-wrap"><table><thead><tr>
+@if(CanDelete){<th class="selection-cell"><ListSelectAll Checked="selection.All" Partial="@(selection.Count>0&&!selection.All)" Disabled="@(busy||selection.Busy||selection.Page.Count==0)" Changed="selection.ToggleAll"/></th>}
+<th>@T["客户"]</th><th>@T["联系人 / 电话"]</th><th>@T["负责人"]</th>
+@if(actor?.IsCustomer!=true){<th>@T["沟通与跟进"]</th>}
+@if(CanViewBusiness){<th>@T["关联业务"]</th>}
+<th>@T["状态"]</th><th class="right">@T["操作"]</th></tr></thead><tbody>
+@foreach(var c in result.Items){var summary=summaries.GetValueOrDefault(c.Id);<tr @key="c.Id">
+@if(CanDelete){<td class="selection-cell text-cell"><input class="list-checkbox" type="checkbox" aria-label="@T.Format("选择 {0}",c.Code)" checked="@selection.Contains(c.Id)" disabled="@(busy||selection.Busy)" @onchange="e=>selection.Toggle(c.Id,(bool)e.Value!)"/></td>}
+<td class="text-cell primary-text-cell"><a class="text-link" href="customers/@c.Id">@c.Name</a><small><span class="mono">@c.Code</span> · @T[c.CustomerType] @if(c.ShortName.Length>0){<span> · @c.ShortName</span>}</small></td>
+<td class="text-cell short-text-cell"><DocumentValue Value="@(summary?.ContactName)"/><small><DocumentValue Value="@(summary?.ContactPhone)"/></small></td>
+<td class="nowrap">@c.OwnerName</td>
+@if(actor?.IsCustomer!=true){<td class="nowrap">@if(summary is not null){<a class="text-link" href="customers/@c.Id/activities"><CustomerFollowUpView Value="summary"/></a>}</td>}
+@if(CanViewBusiness){<td class="nowrap">
+@if(summary?.Receipts is { } totals){<a class="text-link" href="contracts?customer=@c.Id"><ReceiptSummary Totals="totals" Compact="true"/></a>}
+@if(summary?.OrderCount is long orderCount){<div><a class="text-link" href="orders?customer=@c.Id&status=all">@T.Format("订单 {0}",orderCount)</a> <span class="muted">·</span> <a class="text-link" href="orders?customer=@c.Id&status=confirmed">@T.Format("进行中 {0}",summary.OpenOrderCount??0)</a></div>}
+@if(summary?.LoanCount is long loanCount){<div><a class="text-link" href="loans?customer=@c.Id&status=all">@T.Format("租借 {0}",loanCount)</a> <span class="muted">·</span> <a class="text-link" href="loans?customer=@c.Id&status=open">@T.Format("租借中 {0}",summary.OpenLoanCount??0)</a> @if(summary.OverdueLoanCount>0){<a class="tag amber" href="loans?customer=@c.Id&status=overdue">@T.Format("逾期 {0}",summary.OverdueLoanCount)</a>}</div>}
+</td>}
+<td><span class="tag @(c.Active?"green":"")">@T[c.Active?"启用":"停用"]</span></td>
+<td class="right nowrap"><div class="actions"><a href="customers/@c.Id">@T["查看 →"]</a>@if(actor?.Has("customer.write")==true){<button type="button" class="button" disabled="@busy" @onclick="()=>OpenEditor(c.Id)">@T["编辑"]</button>}</div></td>
+</tr>}
+</tbody></table></div>
+@if(!busy&&string.IsNullOrEmpty(error)&&result.Items.Count==0){<EmptyState Title='@(query.Search.Length>0||query.Status!="all"||query.CollectionStatus!="all"?"没有符合条件的客户":"暂无可查看的客户")'/>}
+<ListPager Total="result.Total" Page="result.Page" PageSize="result.PageSize" Busy="busy" PageChanged="Go" PageSizeChanged="Resize"/>
+</section>
+
+@if(editorOpen){<EditDrawer Title="@(editorId.HasValue?"编辑客户":"新建客户")" FormId="customer-editor" SaveLabel="保存客户" SaveDisabled="@(editor?.CanSave!=true)" IsBusy="()=>editor?.Busy==true" HasUnsavedChanges="()=>editor?.Dirty==true" Closed="CloseEditor"><ChildContent><CustomerEdit @ref="editor" @key="editorId" Id="editorId" Embedded="true" FormId="customer-editor" StateChanged="StateHasChanged" Saved="EditorSaved"/></ChildContent></EditDrawer>}
+@code {
+ protected override bool ListScrollReady=>!busy;
+ bool editorOpen;Guid? editorId;CustomerEdit? editor;void OpenEditor(Guid? id){editorId=id;editorOpen=true;}void CloseEditor(){editorOpen=false;editor=null;}async Task EditorSaved(Guid id){CloseEditor();await Load();}
+
+    BulkSelection selection=new(); bool CanDelete=>actor?.Has("customer.delete")==true&&actor.Has("customer.view");
+
+    Dictionary<Guid,CustomerListSummary> summaries=new();
+    bool CanSeeReceipts=>actor?.IsCustomer==false&&actor.Has("contract.view")&&actor.Has("contract.amount.read");
+    bool CanViewBusiness=>CanSeeReceipts||actor?.Has("order.view")==true||actor?.IsCustomer==false&&actor.Has("loan.view");
+    Actor? actor;  PageResult<Customer> result=new([],0,1,20); bool busy; string? error;
+    protected override async Task OnInitializedAsync(){try{actor=await Service.MeAsync();RestoreList(actor,"customers");await Load();}catch(RuleViolation ex){error=ex.Message;}}
+    async Task Load(){selection.Clear();summaries.Clear();busy=true;error=null;try{actor=await Service.MeAsync();result=await Service.CustomerPageAsync(query);query.Page=result.Page;summaries=(await Service.CustomerListSummariesAsync(result.Items.Select(c=>c.Id).ToArray())).ToDictionary(c=>c.CustomerId);}catch(RuleViolation ex){error=ex.Message;result=new([],0,1,query.PageSize);}finally{selection.SetPage(result.Items.Select(x=>new DeleteItem(x.Id,x.Version)));busy=false;}}
+    Task Search(){query.Page=1;return Load();}
+    Task Reset(){query=new();return Load();}
+    Task Go(int page){query.Page=page;return Load();}
+    Task Resize(int size){query.PageSize=size;return Search();}
+    void RefreshSelection()=>StateHasChanged();
+}

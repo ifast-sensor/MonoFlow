@@ -1,0 +1,13 @@
+<div class="proposal-facts">
+ <div><small>@T["任务名称"]</small><strong>@Draft.Name</strong></div>
+ <div><small>@T["执行安排"]</small><span>@AgentScheduleCalculator.Describe(Draft.Schedule,T.Language=="en-US") · @Draft.Schedule.TimeZone</span></div>
+ <div class="wide"><small>@T["执行指令"]</small><span class="preserve-lines">@Draft.Prompt</span></div>
+ @if(Draft.ContextSnapshot.Length>0){<div class="wide"><small>@T["任务背景"]</small><span class="preserve-lines">@Draft.ContextSnapshot</span></div>}
+ <div><small>@T["处理方式"]</small><span>@T[Draft.ConfirmationMode=="automatic"?"按任务指令自动处理":"变更前确认"]</span></div>
+ <div><small>@T["通知"]</small><span>@T[Draft.NotificationPolicy=="all"?"每次执行通知":"仅需处理时通知"]</span></div>
+ <div class="wide"><small>@T["接下来三次执行"]</small>@foreach(var next in Next){<span>@TimeZoneInfo.ConvertTimeFromUtc(next,TimeZoneInfo.FindSystemTimeZoneById(Draft.Schedule.TimeZone)).ToString("yyyy-MM-dd HH:mm")</span>}@if(Next.Count==0){<span>@T["没有未来执行时间"]</span>}</div>
+</div>
+@code{
+ [Parameter,EditorRequired]public AgentScheduledTaskDraft Draft{get;set;}=new();
+ IReadOnlyList<DateTime> Next=>AgentScheduleCalculator.Upcoming(Draft.Schedule);
+}

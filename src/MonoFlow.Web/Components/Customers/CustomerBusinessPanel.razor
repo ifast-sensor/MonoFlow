@@ -1,0 +1,51 @@
+<section class="panel">
+    <div class="panel-head"><h2>@T["客户概况"]</h2><span class="tag @(Data.Customer.Active?"green":"")">@T[Data.Customer.Active?"启用":"停用"]</span></div>
+    <div class="panel-body customer-overview-facts">
+        <div><small>@T["客户编码"]</small><span class="mono">@Data.Customer.Code</span></div>
+        <div><small>@T["联系人 / 电话"]</small><span>@(Data.Summary.ContactName.Length>0?Data.Summary.ContactName:"—")</span><span class="muted">@(Data.Summary.ContactPhone.Length>0?Data.Summary.ContactPhone:"—")</span></div>
+        @if(Internal&&Data.Summary.Receipts is { } totals){<div><small>@T["合同回款"]</small><ReceiptSummary Totals="totals"/></div>}
+        @if(Internal){<div><small>@T["沟通与跟进"]</small><CustomerFollowUpView Value="Data.Summary"/><a class="text-link" href="customers/@Data.Customer.Id/activities">@T["查看沟通记录"]</a></div>}
+    </div>
+</section>
+@if(Data.Sections.Count>0){
+<div class="customer-business-metrics">
+@foreach(var business in Data.Sections){
+    <div class="panel customer-business-metric"><a href="@ListUrl(business.Kind)"><span>@T[Label(business.Kind)]</span><strong>@business.Total</strong></a>
+        <div class="customer-business-filters">@foreach(var filter in business.Filters){<a class="text-link @(filter.Status=="overdue"&&filter.Count>0?"error-text":"")" href="@ListUrl(business.Kind,filter.Status)">@T[filter.Label] @filter.Count</a>}</div>
+    </div>
+}
+</div>
+<p class="muted">@T["优先显示正在办理的记录，查看全部可浏览历史记录。"]</p>
+<div class="customer-business-sections">
+@foreach(var business in Data.Sections){
+    <section class="panel customer-business-section">
+        <div class="panel-head"><h2>@T[Label(business.Kind)] <span class="muted">@business.Total</span></h2><a class="text-link" href="@ListUrl(business.Kind)">@T["查看全部 →"]</a></div>
+        @if(business.Items.Count==0){<p class="panel-body muted">@T["暂无可查看的关联记录"]</p>}
+        else{
+            <ul class="customer-business-records">
+            @foreach(var row in business.Items){
+                <li @key="row.Id">
+                    <div class="customer-business-record-main"><a class="text-link" href="@RecordUrl(business.Kind,row.Id)"><span class="mono">@row.Number</span>@if(row.Title.Length>0){<span class="customer-business-record-title" title="@row.Title">@row.Title</span>}</a>
+                        <small class="muted">@T[business.Kind=="loan"?"借出日期":"单据日期"] @row.Date.ToString("yyyy-MM-dd")</small>
+                    </div>
+                    <div class="customer-business-record-state"><span class="tag @(row.Overdue?"red":"")">@T[State(business.Kind,row)]</span>
+                        @if(row.DeliveryStatus.Length>0){<small>@T[SalesUi.DeliveryState(row.DeliveryStatus,row.ReceiptStatus)]</small><OrderDeliveryQuantities Value="row.DeliveryQuantities"/>}
+                        @if(row.Amount is decimal amount){<small>¥@SalesUi.Money(amount)</small>}<ReceiptSummary Balance="row.Balance"/>
+                    </div>
+                </li>
+            }
+            </ul>
+        }
+    </section>
+}
+</div>
+}else{<EmptyState Title="暂无可查看的业务记录"/>}
+@code{
+    [Parameter,EditorRequired] public CustomerBusinessOverview Data {get;set;}=null!;
+    [Parameter] public bool Internal {get;set;}=true;
+    static string Route(string kind)=>kind switch{"order"=>"orders","quotation"=>"quotations","contract"=>"contracts","shipment"=>"shipments",_=>"loans"};
+    static string Label(string kind)=>kind switch{"order"=>"销售订单","quotation"=>"报价单","contract"=>"合同","shipment"=>"发货单",_=>"租借记录"};
+    string ListUrl(string kind,string? status=null)=>$"{Route(kind)}?customer={Data.Customer.Id}"+"&status="+(status??"all");
+    string RecordUrl(string kind,Guid id)=>DocumentNavigation.Link($"{Route(kind)}/{id}",$"customers/{Data.Customer.Id}");
+    static string State(string kind,CustomerBusinessRow row)=>kind switch{"shipment"=>Shipment.StatusLabel(row.Status),"loan"=>row.Overdue?"已逾期":LoanUi.State(row.Status),_=>SalesUi.State(row.Status)};
+}

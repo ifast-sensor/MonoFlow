@@ -1,0 +1,279 @@
+@inject IJSRuntime JS
+@if(Structure.HasLayout&&Structure.Nodes.Count>0)
+{
+<div class="wireframe">
+ <div class="wireframe-bar">
+  <span class="wireframe-kind">@(Structure.Spreadsheet?"工作表":"页面")</span>
+  <span class="wireframe-meta">@(Structure.Spreadsheet?SheetMeta():PageMeta())</span>
+  <span class="wireframe-stats">@T.Format("业务字段 {0} · 循环行 {1} · 待判断 {2}",BoundNodes,Mapping.Loops.Count>1?T.Format("{0} 个分组",Mapping.Loops.Count):LoopColumns>0?T.Format("第 {0} 行 / {1} 列",LoopRowNumber,LoopColumns):T["未选"],PendingNodes)</span>
+  <label class="check wireframe-toggle"><input type="checkbox" @bind="showCodes"/>@T["字段标注"]</label>
+  <span class="wireframe-legend"><i class="dot field"></i>@T["业务字段"]<i class="dot review"></i>@T["待判断"]<i class="dot loop"></i>@T["循环行"]</span>
+ </div>
+ <div class="wireframe-scroll">
+  @if(Structure.Spreadsheet){@Sheet()}
+  else{@Paper()}
+ </div>
+ <p class="muted">@T["仅供版式参考，字体和分页请在 Word / Excel 中核对试打文件。点击位置可校对。"]@if(SampleRows>0){<span> · @T.Format("已折叠 {0} 行明确清除的内容",SampleRows)</span>}<span> · @T[FilledPreview?"业务字段使用虚构示例，固定内容按原文保留；待判断内容尚未确定。":"当前显示原件文字；点击位置可修改用途，标为清除的文字以删除线提示。"]</span></p>
+</div>
+}
+@code{
+ [Parameter,EditorRequired]public TemplateStructure Structure{get;set;}=null!;
+ [Parameter,EditorRequired]public TemplateMapping Mapping{get;set;}=null!;
+ [Parameter]public bool FilledPreview{get;set;}=true;
+ [Parameter]public string Kind{get;set;}="shipment";
+ [Parameter]public string? SelectedKey{get;set;}
+ [Parameter]public EventCallback<string> OnSelect{get;set;}
+ // The parent mutates bindings in place; a changing stamp makes the wireframe repaint after a select.
+ [Parameter]public int Stamp{get;set;}
+ const int PreviewWidth=640;
+ bool showCodes=true;HashSet<string> pendingKeys=[];Dictionary<string,string> roles=[];TemplateTrialData? sample;
+ sealed record WordCell(string Key,int Span,int Width,string Align,bool Bold,int FontSize,string VAlign,bool Review,bool Loop,bool Mapped,IReadOnlyList<TemplateNode> Nodes);
+ sealed record WordRow(string Group,int Height,string Role,List<WordCell> Cells);
+ sealed record WordBlock(TemplateNode? Paragraph,List<WordRow>? Rows,List<int>? Widths);
+ sealed record SheetCell(string Key,int Column,int Span,string Text,string Align,bool Bold,int FontSize,string VAlign,bool Review,bool Loop,bool Mapped,string Field);
+ sealed record SheetRow(int Number,string Role,List<SheetCell> Cells);
+ protected override void OnParametersSet()
+ {
+  pendingKeys=Mapping.Pending(Structure).Select(n=>n.Key).ToHashSet();
+  roles=TemplateRows.Of(Structure,Mapping).ToDictionary(r=>r.Group,r=>r.Role);
+  sample=TemplateTrialData.Samples(Kind,Mapping).FirstOrDefault();
+ }
+ // Review shows the source; filled preview substitutes data only for resolved fields.
+ string Sample(string key,string original)
+ {
+  if(!FilledPreview)return original;
+  if(Review(key))return T["（待判断）"];
+  return sample?.PreviewValue(original,Binding(key),T["（待判断）"],Mapping.Loops.GetValueOrDefault(Structure.Nodes.FirstOrDefault(n=>n.Key==key)?.Group??""))??"";
+ }
+ static string Part(string key){var at=key.IndexOf(".xml/",StringComparison.Ordinal);return at<0?key:key[..(at+4)];}
+ TemplateBinding? Binding(string key)=>Mapping.Bindings.FirstOrDefault(b=>b.Key==key);
+ string Field(string key)=>Binding(key)?.Field??"$review";
+ bool Review(string key)=>pendingKeys.Contains(key);
+ bool Business(string field)=>field.Length>0&&field[0]!='$';
+ string ContentClass(string field)=>!FilledPreview&&field=="$clear"?"marked-clear":field=="$text"?"fixed-text literal-text":field=="$keep"?"fixed-text":"";
+ string FieldTitle(string key)=>T[TemplateFields.For(Kind,true).FirstOrDefault(f=>f.Code==Field(key))?.Label??Field(key)];
+ string FieldLabel(string key)
+ {
+  var label=FieldTitle(key);var separator=label.IndexOf(" · ",StringComparison.Ordinal);
+  return Field(key).StartsWith("item.",StringComparison.Ordinal)&&separator>=0?label[(separator+3)..]:label;
+ }
+ RenderFragment Annotation(string key,bool states=false)=>@<text>
+  @{var field=Field(key);var node=Structure.Nodes.FirstOrDefault(n=>n.Key==key);}
+  @if(showCodes&&(Business(field)||states||field=="$review"&&!FilledPreview&&(!string.IsNullOrWhiteSpace(node?.Text)||node?.Formula is not null)))
+  {
+   <span class="wire-code @(field=="$review"?"review":"")" data-wire-field="@field" title="@($"{FieldTitle(key)} · {field}")">@(field switch{"$review"=>T["待判断"],"$keep"=>T["固定"],"$text"=>T["固定"],"$clear"=>T["清除"],_=>FieldLabel(key)})</span>
+  }
+ </text>;
+ string GroupOf(string key)=>Structure.Nodes.FirstOrDefault(n=>n.Key==key)?.Group??"";
+ bool SameRegion(string key)=>SelectedKey is not null&&GroupOf(key) is {Length:>0} group&&group==GroupOf(SelectedKey);
+ RenderFragment LoopAnnotation(string key)=>@<text>
+  @{var loop=Mapping.Loops.GetValueOrDefault(GroupOf(key));}
+  @if(loop is not null)
+  {
+   <button type="button" class="region-label" aria-pressed="@SameRegion(key)" data-loop-source="@loop.Source" @onclick="()=>Select(key)">
+    <strong>@(loop.Source switch{"goods"=>T["实物明细"],"service"=>T["服务明细"],"group"=>string.IsNullOrWhiteSpace(loop.GroupName)?T["自定义分组"]:loop.GroupName,_=>T["全部明细"]})</strong><span> · @T["按条目重复"]</span>
+   </button>
+  }
+ </text>;
+ bool Loop(string group)=>Mapping.IsRepeat(group);
+ int LoopRowNumber=>Row(Mapping.Loops.Keys.FirstOrDefault()??"");
+ int BoundNodes=>Structure.Nodes.Count(n=>Business(Field(n.Key)));
+ int PendingNodes=>Mapping.Pending(Structure).Count;
+ int LoopColumns=>Structure.Nodes.Count(n=>Mapping.IsRepeat(n.Group)&&Business(Field(n.Key)));
+ int SampleRows=>FilledPreview?Structure.Nodes.Where(n=>n.Group.Length>0).GroupBy(n=>n.Group).Count(g=>!Mapping.IsRepeat(g.Key)&&g.All(n=>Field(n.Key)=="$clear")):0;
+ bool IsSample(WordRow row)=>FilledPreview&&!Structure.UnrepeatableRows.Contains(row.Group)&&row.Cells.Count>0&&Structure.Nodes.Where(n=>n.Group==row.Group).All(n=>Field(n.Key)=="$clear")&&row.Cells.All(c=>!c.Loop);
+ bool IsSample(SheetRow row)=>FilledPreview&&row.Cells.Count>0&&Structure.Nodes.Any(n=>n.Key==row.Cells[0].Key&&TemplateRows.Removed(Structure,Mapping).Contains(n.Group));
+ double WordScale()=>Structure.PageWidth>0?PreviewWidth/Wp(Structure.PageWidth):1;
+ static double Wp(int twips)=>twips/20.0*96.0/72.0;
+ int Px(int twips)=>Math.Max(0,(int)Math.Round(Wp(twips)*WordScale()));
+ int FontPx(int halfPoints,int fallback)=>Math.Max(6,(int)Math.Round((halfPoints>0?halfPoints/2.0:fallback)*96.0/72.0*WordScale()));
+ string PageMeta()=>$"{Mm(Structure.PageWidth)} × {Mm(Structure.PageHeight)} mm · "+(Structure.ContentWidth>0?T.Format("正文宽 {0} mm",Mm(Structure.ContentWidth)):"");
+ string SheetMeta()=>Structure.PrintArea.Length>0?T.Format("打印区域 {0} · 列宽与合并取自原件",Structure.PrintArea):T["列宽与合并取自原件"];
+ static int Mm(int twips)=>(int)Math.Round(twips/20.0*25.4/72.0);
+ string AlignCss(string align)=>align switch{"center"=>"center","right"=>"right","end"=>"right","both"=>"justify","justify"=>"justify",_=>"left"};
+ string VAlignCss(string align)=>align switch{"center"=>"middle","bottom"=>"bottom",_=>"top"};
+ // Word paragraphs outside tables and table rows both arrive in document order; a paragraph closes the table.
+ List<WordBlock> Blocks()
+ {
+  var blocks=new List<WordBlock>();var rows=new List<(string Group,List<TemplateNode> Nodes)>();
+  void Flush(){if(rows.Count==0)return;var built=rows.Select(r=>new WordRow(r.Group,r.Nodes.Max(n=>n.Height),roles.GetValueOrDefault(r.Group,""),Cells(r.Nodes,r.Group))).ToList();var widths=built.Count>0?built[0].Cells.Select(c=>c.Width).ToList():[];if(widths.All(w=>w==0))widths=null!;blocks.Add(new(null,built,widths));rows.Clear();}
+  foreach(var node in Structure.Nodes.Where(n=>Part(n.Key)==Structure.MainPart))
+  {
+   if(node.Group.Length==0){Flush();blocks.Add(new(node,null,null));continue;}
+   if(rows.Count==0||rows[^1].Group!=node.Group)rows.Add((node.Group,[]));
+   rows[^1].Nodes.Add(node);
+  }
+  Flush();return blocks;
+ }
+ List<WordCell> Cells(List<TemplateNode> nodes,string group)
+ {
+  return nodes.GroupBy(n=>n.Column).Select(g=>{var first=g.First();return new WordCell(first.Key,Math.Max(1,first.Span),first.Width,first.Align,first.Bold,first.FontSize,first.VAlign,g.Any(n=>Review(n.Key)),Loop(group),g.Any(n=>Business(Field(n.Key))),g.ToArray());}).ToList();
+ }
+ RenderFragment Paper()=>@<div class="wire-paper" style="@($"width:{PreviewWidth}px;min-height:{Math.Max(200,Px(Structure.PageHeight))}px")">
+  <div class="wire-header" style="@($"margin-left:{Px(Structure.MarginLeft)}px;margin-right:{Px(Structure.MarginRight)}px;padding-top:{Math.Max(6,Px(Structure.MarginTop/3))}px")">@Region("header")</div>
+  <div class="wire-body" style="@($"margin-left:{Px(Structure.MarginLeft)}px;margin-right:{Px(Structure.MarginRight)}px;margin-top:{Px(Structure.MarginTop)}px;padding-bottom:{Px(Structure.MarginBottom)}px")">
+   @foreach(var block in Blocks())
+   {
+    if(block.Paragraph is not null)
+    {
+     var node=block.Paragraph;
+     <div class="wire-para @(Review(node.Key)&&node.Text.Length>0?"review":"") @(node.Key==SelectedKey?"selected":"") @ContentClass(Field(node.Key))" data-wire-key="@node.Key" style="@($"text-align:{AlignCss(node.Align)};font-weight:{(node.Bold?700:400)};font-size:{FontPx(node.FontSize,11)}px")" @onclick="()=>Select(node.Key)">
+      <span>@(Sample(node.Key,node.Text) is {Length:>0} text?text:"\u00a0")</span>
+      @Annotation(node.Key)
+     </div>
+    }
+    else
+    {
+     var widths=block.Widths??Enumerable.Repeat(0,block.Rows!.Max(r=>r.Cells.Count)).ToList();
+     var total=widths.Sum(w=>Px(w));
+        <table class="wire-table" style="@($"width:{(total>0?total+"px":"100%")}")">
+      <colgroup>@foreach(var width in widths){<col style="@($"width:{(width>0?Px(width)+"px":(100.0/widths.Count)+"%")}")"/>}</colgroup>
+      <tbody>
+      @for(var ri=0;ri<block.Rows!.Count;ri++)
+      {
+       var row=block.Rows[ri];
+       @if(IsSample(row))
+       {
+        var first=row;var count=1;while(ri+1<block.Rows.Count&&IsSample(block.Rows[ri+1])){ri++;count++;}
+        <tr class="sample-summary"><td colspan="@Math.Max(1,widths.Count)" title="@T["此行已明确标为清除，可切回原件校对修改"]" @onclick="()=>Select(first.Cells[0].Key)">@T.Format("已清除行 ×{0} · 输出时移除",count)</td></tr>
+        continue;
+       }
+       @if(showCodes&&row.Cells.Any(c=>c.Loop))
+       {
+        <tr class="region-heading"><td colspan="@row.Cells.Sum(c=>Math.Max(1,c.Span))">@LoopAnnotation(row.Cells[0].Key)</td></tr>
+        <tr class="bindrow">
+         @foreach(var cell in row.Cells)
+         {
+          <td colspan="@Math.Max(1,cell.Span)">@foreach(var node in cell.Nodes){@Annotation(node.Key,true)}</td>
+         }
+        </tr>
+       }
+       <tr class="@(row.Cells.Any(c=>c.Loop)?"loop":"") @(row.Cells.Any(c=>c.Loop)&&SameRegion(row.Cells[0].Key)?"region-selected":"")" style="@($"height:{(row.Height>0?Px(row.Height)+"px":"auto")}")">
+        @foreach(var cell in row.Cells)
+        {
+         <td colspan="@Math.Max(1,cell.Span)" class="@(cell.Review?"review":cell.Mapped?"mapped":"")" style="@($"text-align:{AlignCss(cell.Align)};vertical-align:{VAlignCss(cell.VAlign)};font-weight:{(cell.Bold?700:400)};font-size:{FontPx(cell.FontSize,9)}px")">
+          @foreach(var node in cell.Nodes)
+          {
+           <div class="wire-cell-content @(Review(node.Key)?"review":"") @(node.Key==SelectedKey?"selected":"") @ContentClass(Field(node.Key))" data-wire-key="@node.Key" title="@FieldTitle(node.Key)" @onclick="()=>Select(node.Key)">
+            <span>@(Sample(node.Key,node.Text) is {Length:>0} text?text:"\u00a0")</span>
+            @if(!cell.Loop){@Annotation(node.Key)}
+           </div>
+          }
+         </td>
+        }
+       </tr>
+      }
+      </tbody>
+     </table>
+    }
+   }
+  </div>
+  <div class="wire-footer" style="@($"margin-left:{Px(Structure.MarginLeft)}px;margin-right:{Px(Structure.MarginRight)}px")">@Region("footer")</div>
+ </div>;
+ RenderFragment Region(string region)=>@<text>
+  @foreach(var node in Structure.Nodes.Where(n=>n.Region==region&&(!string.IsNullOrWhiteSpace(n.Text)||Business(Field(n.Key))||Field(n.Key)=="$text"||n.Key==SelectedKey)))
+  {
+   <div role="button" tabindex="0" class="wire-para @(Review(node.Key)?"review":"") @(node.Key==SelectedKey?"selected":"") @ContentClass(Field(node.Key))" data-wire-key="@node.Key" title="@node.Location" style="@($"text-align:{AlignCss(node.Align)};font-weight:{(node.Bold?700:400)};font-size:{FontPx(node.FontSize,11)}px")" @onclick="()=>Select(node.Key)" @onkeydown='e=>SelectOnKey(e,node.Key)'>
+    <span>@Sample(node.Key,node.Text)</span>
+    @Annotation(node.Key,true)
+   </div>
+  }
+ </text>;
+ Task SelectOnKey(KeyboardEventArgs e,string key)=>e.Key is "Enter" or " "?Select(key):Task.CompletedTask;
+ RenderFragment Sheet()=>@<div class="wire-sheet" style="@($"width:{PreviewWidth}px")">@SheetTable()</div>;
+ (int Row,int Col,int LastRow,int LastCol)? Area()
+ {
+  var range=Structure.PrintArea;var bits=range.Split(':');
+  if(bits.Length==2&&Address(bits[0]) is {} first&&Address(bits[1]) is {} last)return(first.Row,first.Col,last.Row,last.Col);
+  var nodes=Structure.Nodes.Where(n=>Part(n.Key)==Structure.MainPart).ToList();
+  if(nodes.Count==0)return null;
+  return(nodes.Min(n=>Row(n.Group)),nodes.Min(n=>n.Column),nodes.Max(n=>Row(n.Group)),nodes.Max(n=>n.Column+(Math.Max(1,n.Span)-1)));
+ }
+ static int Row(string group){var at=group.LastIndexOf("/row/",StringComparison.Ordinal);return at>=0&&int.TryParse(group[(at+5)..],out var number)?number:0;}
+ static (int Row,int Col)? Address(string value){var m=System.Text.RegularExpressions.Regex.Match(value.ToUpperInvariant(),@"^\$?([A-Z]{1,3})\$?([1-9][0-9]{0,6})$");if(!m.Success)return null;var col=m.Groups[1].Value.Aggregate(0,(n,c)=>n*26+c-'A'+1);return(int.Parse(m.Groups[2].Value,System.Globalization.CultureInfo.InvariantCulture),col);}
+ static string Letters(int column){var text="";while(column>0){var remainder=(column-1)%26;text=(char)('A'+remainder)+text;column=(column-1)/26;}return text;}
+ List<SheetRow> SheetRows((int Row,int Col,int LastRow,int LastCol) area)
+ {
+  var nodes=Structure.Nodes.Where(n=>Part(n.Key)==Structure.MainPart&&!n.Covered).ToList();
+  var rows=new List<SheetRow>();
+  for(var number=area.Row;number<=area.LastRow;number++)
+  {
+   var rowNodes=nodes.Where(n=>Row(n.Group)==number).OrderBy(n=>n.Column).ToList();
+   var cells=rowNodes.Select(n=>{var field=Field(n.Key);return new SheetCell(n.Key,n.Column,Math.Max(1,n.Span),Sample(n.Key,n.Text),n.Align,n.Bold,n.FontSize,n.VAlign,Review(n.Key),Loop(n.Group),Business(field),field);}).ToList();
+   if(cells.Count>0)rows.Add(new(number,roles.GetValueOrDefault(rowNodes[0].Group,""),cells));
+  }
+  return rows;
+ }
+ int[] ColumnWidths((int Row,int Col,int LastRow,int LastCol) area)
+ {
+  var widths=new int[area.LastCol-area.Col+1];
+  var nodes=Structure.Nodes.Where(n=>Part(n.Key)==Structure.MainPart&&n.Width>0).ToList();
+  for(var col=area.Col;col<=area.LastCol;col++)
+   widths[col-area.Col]=nodes.Where(n=>n.Column==col&&n.Span<=1).Select(n=>n.Width).DefaultIfEmpty(0).Max();
+  // A merged cell carries the total span width, not the width of its first column.
+  for(var col=area.Col;col<=area.LastCol;col++)
+   if(widths[col-area.Col]==0)widths[col-area.Col]=nodes.Where(n=>n.Column<=col&&n.Column+Math.Max(1,n.Span)>col).Select(n=>n.Width/Math.Max(1,n.Span)).DefaultIfEmpty(0).Min();
+  for(var i=0;i<widths.Length;i++)if(widths[i]==0)widths[i]=960;
+  return widths;
+ }
+ RenderFragment SheetTable()
+ {
+  var area=Area();if(area is null)return @<span></span>;
+  var widths=ColumnWidths(area.Value);var natural=widths.Sum(Wp);var scale=natural>0?(PreviewWidth-26)/natural:1;
+  int ColumnPx(int width)=>Math.Max(18,(int)Math.Round(Wp(width)*scale));
+  int TextPx(int halfPoints)=>Math.Max(6,(int)Math.Round((halfPoints>0?halfPoints/2.0:9)*96.0/72.0*scale));
+  var rows=SheetRows(area.Value);
+  return @<div class="wire-print" style="@($"width:{PreviewWidth}px")">
+   <div class="wire-print-label">@T.Format("打印区域 {0}",Structure.PrintArea.Length>0?Structure.PrintArea:$"{Letters(area.Value.Col)}{area.Value.Row}:{Letters(area.Value.LastCol)}{area.Value.LastRow}")</div>
+   <table class="wire-grid" style="@($"width:{PreviewWidth}px")">
+    <colgroup><col style="width:26px"/>@foreach(var width in widths){<col style="@($"width:{ColumnPx(width)}px")"/>}</colgroup>
+    <thead>
+     <tr><th class="corner"></th>@for(var c=area.Value.Col;c<=area.Value.LastCol;c++){<th>@Letters(c)</th>}</tr>
+    </thead>
+    <tbody>
+    @for(var ri=0;ri<rows.Count;ri++)
+    {
+     var row=rows[ri];
+     @if(IsSample(row))
+     {
+      var first=row;var count=1;while(ri+1<rows.Count&&IsSample(rows[ri+1])){ri++;count++;}
+      <tr class="sample-summary"><th class="rownum">—</th><td colspan="@(area.Value.LastCol-area.Value.Col+1)" title="@T["此行已明确标为清除，可切回原件校对修改"]" @onclick="()=>Select(first.Cells[0].Key)">@T.Format("已清除行 ×{0} · 输出时移除整行",count)</td></tr>
+      continue;
+     }
+     @if(showCodes&&row.Cells.Any(c=>c.Loop))
+     {
+      var loopCells=row.Cells.ToDictionary(c=>c.Column);
+      <tr class="region-heading"><th class="corner"></th><td colspan="@(area.Value.LastCol-area.Value.Col+1)">@LoopAnnotation(row.Cells[0].Key)</td></tr>
+      <tr class="maphead"><th class="corner">@T["绑定"]</th>@for(var c=area.Value.Col;c<=area.Value.LastCol;c++){
+       if(loopCells.TryGetValue(c,out var bound))
+       {
+        var span=Math.Min(bound.Span,area.Value.LastCol-c+1);
+        <th class="code" colspan="@span">@Annotation(bound.Key,true)</th>
+        c+=span-1;
+       }
+       else{<th></th>}
+      }</tr>
+     }
+     <tr class="@(row.Cells.Any(c=>c.Loop)?"loop":"") @(row.Cells.Any(c=>c.Loop)&&SameRegion(row.Cells[0].Key)?"region-selected":"")">
+      <th class="rownum">@row.Number</th>
+      @{var byColumn=row.Cells.ToDictionary(c=>c.Column);var cursor=area.Value.Col;}
+      @while(cursor<=area.Value.LastCol)
+      {
+       if(byColumn.TryGetValue(cursor,out var cell))
+       {
+        <td colspan="@Math.Min(cell.Span,area.Value.LastCol-cursor+1)" class="@(cell.Review?"review":cell.Mapped?"mapped":"") @(cell.Key==SelectedKey?"selected":"") @ContentClass(cell.Field)" data-wire-key="@cell.Key" style="@($"text-align:{AlignCss(cell.Align)};vertical-align:{VAlignCss(cell.VAlign)};font-weight:{(cell.Bold?700:400)};font-size:{TextPx(cell.FontSize)}px")" title="@FieldTitle(cell.Key)" @onclick="()=>Select(cell.Key)"><span>@cell.Text</span>@if(!cell.Loop){@Annotation(cell.Key)}</td>
+        cursor+=Math.Max(1,cell.Span);
+       }
+       else
+       {
+        <td></td>cursor++;
+       }
+      }
+     </tr>
+    }
+    </tbody>
+   </table>
+  </div>;
+ }
+ async Task Select(string key){await OnSelect.InvokeAsync(key);try{await JS.InvokeVoidAsync("monoWireframe.reveal",key);}catch(JSException){}}
+}

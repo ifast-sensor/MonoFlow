@@ -1,0 +1,139 @@
+@inherits LayoutComponentBase
+@implements IDisposable
+@inject WorkspaceService Service
+@inject WorkspaceTabs Tabs
+@inject WorkspaceDrafts Drafts
+@inject WorkspaceListState ListState
+@inject NavigationManager Navigation
+@inject Microsoft.JSInterop.IJSRuntime JS
+@inject ILogger<MainLayout> Logger
+<SessionGuard/>
+<aside class="sidebar @(sidebarCollapsed?"collapsed":"")"><a href="/" class="brand" aria-label="@T.Brand" title="@T.Brand"><span class="mark">@T.Display.Branding.Initial</span><span><b title="@T.Brand">@T.Brand</b><small title="@T.Subtitle">@T.Subtitle</small></span></a>
+<nav><div class="nav-label">@T["概览"]</div><NavLink class="nav-link" href="/" Match="NavLinkMatch.All" title='@MenuTitle("")'><Icon Name="home"/><span class="nav-caption">@MenuTitle("")</span></NavLink>
+@if(actor is not null){
+<NavLink class="nav-link nav-agent" href="xiaoyi" title='@T["小易 · 推荐，让小易帮你处理事务"]' aria-label='@T["小易 · 推荐，让小易帮你处理事务"]'>
+ <Icon Name="xiaoyi"/>
+ <span class="nav-caption"><span class="nav-agent-heading"><span class="nav-agent-name">@T["小易"]</span><span class="nav-agent-badge">@T["推荐"]</span></span><span class="nav-agent-description">@T["让小易帮你处理事务"]</span></span>
+</NavLink>
+@if(actor is {IsCustomer:false}){<NavLink class="nav-link" href="scheduled-tasks" title='@MenuTitle("scheduled-tasks")'><Icon Name="automation"/><span class="nav-caption">@MenuTitle("scheduled-tasks")<AutomationUnreadBadge/></span></NavLink>}
+}
+@if(actor?.Has("quotation.view")==true || actor?.Has("order.view")==true || actor?.Has("contract.view")==true || actor?.Has("shipment.view")==true || actor?.Has("loan.view")==true || actor?.Has("template.manage")==true){<div class="nav-label">@T["业务"]</div>}
+@if(actor?.Has("quotation.view")==true||actor?.Has("template.manage")==true){<NavLink class="@("nav-link "+DocumentTypeUi.Css("quotation"))" href="@(actor.Has("quotation.view")?"quotations":"quotations/templates")" title='@T[actor.Has("quotation.view")?"报价单":"报价模板"]'><Icon Name="quote"/><span class="nav-caption">@T[actor.Has("quotation.view")?"报价单":"报价模板"]</span></NavLink>}
+@if(actor?.Has("order.view")==true){<NavLink class="@("nav-link "+DocumentTypeUi.Css("order"))" href="orders" title='@MenuTitle("orders")'><Icon Name="order"/><span class="nav-caption">@MenuTitle("orders")</span></NavLink>}
+@if(actor?.Has("contract.view")==true){<NavLink class="@("nav-link "+DocumentTypeUi.Css("contract"))" href="contracts" title='@MenuTitle("contracts")'><Icon Name="contract"/><span class="nav-caption">@MenuTitle("contracts")</span></NavLink>}
+@if(actor?.Has("shipment.view")==true||actor?.Has("template.manage")==true){<NavLink class="@("nav-link "+DocumentTypeUi.Css("shipment"))" href="@(actor.Has("shipment.view")?"shipments":"shipments/templates")" title='@T[actor.Has("shipment.view")?"发货单":"发货模板"]'><Icon Name="shipment"/><span class="nav-caption">@T[actor.Has("shipment.view")?"发货单":"发货模板"]</span></NavLink>}
+@if(actor?.Has("loan.view")==true){<NavLink class="@("nav-link "+DocumentTypeUi.Css("loan"))" href="loans" title='@MenuTitle("loans")'><Icon Name="loan"/><span class="nav-caption">@MenuTitle("loans")</span></NavLink>}
+@if(actor?.Has("product.view")==true||actor?.Has("customer.view")==true||actor?.Has("knowledge.view")==true){<div class="nav-label">@T["资料"]</div>}
+@if(actor?.Has("product.view")==true){<NavLink class="nav-link" href="products" title='@MenuTitle("products")'><Icon Name="product"/><span class="nav-caption">@MenuTitle("products")</span></NavLink>}
+@if(actor?.Has("customer.view")==true){<NavLink class="nav-link" href="customers" title='@MenuTitle("customers")'><Icon Name="customer"/><span class="nav-caption">@MenuTitle("customers")</span></NavLink>}
+@if(actor?.Has("knowledge.view")==true){<NavLink class="nav-link" href="knowledge" title='@MenuTitle("knowledge")'><Icon Name="knowledge"/><span class="nav-caption">@MenuTitle("knowledge")</span></NavLink>}
+@if(actor?.Has("system.user")==true || actor?.Has("system.role")==true || actor?.Has("system.audit")==true || actor?.Has("system.model")==true || actor?.Has("system.info")==true || actor?.Has("system.delivery")==true||actor?.Has("system.setting")==true||actor?.Has("system.number")==true||actor?.Has("business.setting")==true||actor?.Has("system.backup")==true){<div class="nav-label">@T["管理"]</div>}
+@if(actor?.Has("system.user")==true || actor?.Has("system.role")==true || actor?.Has("system.audit")==true){<NavLink class="nav-link" href="@(actor.Has("system.user")?"settings":actor.Has("system.role")?"settings/roles":"settings/audit")" title='@MenuTitle("settings")'><Icon Name="users"/><span class="nav-caption">@MenuTitle("settings")</span></NavLink>}
+@if(actor?.Has("business.setting")==true||actor?.Has("system.number")==true||actor?.Has("system.delivery")==true){<a class="@(activeKey=="business"?"nav-link active":"nav-link")" aria-current="@(activeKey=="business"?"page":null)" href="@(actor.Has("business.setting")?"system/signing-parties":actor.Has("system.number")?"system/numbers":"system/delivery")" title='@MenuTitle("system/numbers")'><Icon Name="business-settings"/><span class="nav-caption">@MenuTitle("system/numbers")</span></a>}
+@if(actor?.Has("system.model")==true){<NavLink class="nav-link" href="agent/models" title='@MenuTitle("agent/models")'><Icon Name="agent"/><span class="nav-caption">@MenuTitle("agent/models")</span></NavLink>}
+@if(actor?.Has("system.info")==true||actor?.Has("system.setting")==true||actor?.Has("system.backup")==true){<a class="@(activeKey=="system"?"nav-link active":"nav-link")" aria-current="@(activeKey=="system"?"page":null)" href="@(actor.Has("system.info")?"system":actor.Has("system.setting")?"system/display":"system/backups")" title='@MenuTitle("system")'><Icon Name="settings"/><span class="nav-caption">@MenuTitle("system")</span></a>}
+</nav><button class="sidebar-toggle" type="button" aria-label="@T[sidebarCollapsed?"展开菜单":"收起菜单"]" title="@T[sidebarCollapsed?"展开菜单":"收起菜单"]" aria-expanded="@(!sidebarCollapsed)" @onclick="ToggleSidebar"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/><path d="@(sidebarCollapsed?"m13 9 3 3-3 3":"m16 9-3 3 3 3")"/></svg><span>@T[sidebarCollapsed?"展开菜单":"收起菜单"]</span></button></aside>
+<OperationNoticeHost/>@if(passwordMenu){<PasswordDrawer Closed="()=>passwordMenu=false"/>}<div class="shell @(sidebarCollapsed?"sidebar-collapsed":"")"><header class="topbar"><WorkspaceTabStrip Items="Tabs.Items" ActiveKey="@activeKey" Closed="Close" Dirty="Drafts.IsDirty" CloseOthers="CloseOthers" CloseAll="CloseAll"/><div class="top-actions">@if(actor is not null){<GlobalInbox/>}<details class="account-menu" @onmenudismissed="()=>showWeixin=false"><summary aria-label='@T.Format("用户菜单：{0}",actor?.Name)'><span class="avatar" aria-hidden="true">@AvatarInitial</span><span class="account-name">@actor?.Name</span><svg class="account-chevron" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></summary><div class="account-popup"><div class="account-preferences"><LanguageChoices/><AppearanceChoices Account="@(actor?.Id.ToString()??"anonymous")"/></div><a href="#" @onclick="()=>passwordMenu=true" @onclick:preventDefault>@T["修改密码"]</a>
+@if(actor is not null){
+ <button type="button" class="weixin-menu-toggle" aria-expanded="@(showWeixin?"true":"false")" @onclick="()=>showWeixin=!showWeixin">@T["个人微信"]</button>
+ @if(showWeixin){<div class="weixin-menu-panel"><WeixinConnection @key="actor.Id" StartOnOpen="true"/></div>}
+}
+<a href="account/agent-access">@T["Agent 接入"]</a><a href="xiaoyi/collaboration">@T["记忆与协作设置"]</a><form action="/auth/logout" method="post"><AntiforgeryToken/><button type="submit">@T["退出登录"]</button></form></div></details></div></header>
+<main class="content">
+@if(actor is null&&accessNotice is not null){<section class="panel"><div class="panel-body"><p role="alert">@T[accessNotice]</p><button class="button primary" type="button" @onclick="RetryAccess">@T["重试"]</button></div></section>}
+else{
+@if(actor is not null&&accessNotice is not null){<div class="error" role="status">@T[accessNotice] <button class="button" type="button" @onclick="RetryAccess">@T["重试"]</button></div>}
+@if(T.Error is not null){<div class="error" role="alert">@T[T.Error]</div>}
+<ErrorBoundary @ref="boundary"><ChildContent><CascadingValue Name="WorkspaceActor" Value="actor">@Body</CascadingValue></ChildContent><ErrorContent><div role="alert" class="error">@T["页面暂时无法加载，请刷新重试。若问题持续，请联系管理员。"]</div></ErrorContent></ErrorBoundary>
+}
+<footer class="footer">@T.Footer</footer></main></div>
+<div id="blazor-error-ui">@T["连接出现问题。"]<a href="">@T["重新加载"]</a></div>
+@code {
+    string MenuTitle(string path)=>T[WorkspaceTabs.Group(path).Title];
+    string AvatarInitial => string.IsNullOrWhiteSpace(actor?.Name)
+        ? "?"
+        : System.Globalization.StringInfo.GetNextTextElement(actor.Name.Trim()).ToUpperInvariant();
+    Actor? actor; string activeKey="home"; ErrorBoundary? boundary;bool sidebarCollapsed,passwordMenu,showWeixin;
+    string? accessNotice; DateTime actorReadAt; bool refreshingActor;
+    async Task ToggleSidebar(){sidebarCollapsed=!sidebarCollapsed;try{if(actor is not null)await JS.InvokeVoidAsync("monoSidebar.write",actor.Id.ToString(),sidebarCollapsed);}catch(Microsoft.JSInterop.JSException){}}
+    protected override async Task OnInitializedAsync(){
+        // Drafts.Bind fires Changed; subscribe after the first actor load so initialization never needs JS interop.
+        T.Changed+=LanguageChanged;Tabs.Changed+=TabsChanged;Navigation.LocationChanged+=Changed;
+        await RefreshActorAsync(force:true);Drafts.Changed+=DraftChanged;Visit();
+    }
+    protected override async Task OnAfterRenderAsync(bool firstRender){
+        if(!firstRender)return;
+        try{
+            await T.InitializeAsync(true);
+            if(actor is not null)sidebarCollapsed=await JS.InvokeAsync<bool>("monoSidebar.read",actor.Id.ToString());
+            var saved=await JS.InvokeAsync<string[]>("monoTabs.read",actor?.Id.ToString()??"anonymous");
+            foreach(var p in saved??Array.Empty<string>())if(p.StartsWith("/scheduled-tasks")||p.StartsWith("/tasks")||p.StartsWith("/notifications")||p.StartsWith("/knowledge")||p.StartsWith("/xiaoyi")||p.StartsWith("/agent")||p.StartsWith("/contracts")||p.StartsWith("/shipments")||p.StartsWith("/loans")||p.StartsWith("/quotations")||p.StartsWith("/orders")||p.StartsWith("/products")||p.StartsWith("/customers")||p.StartsWith("/settings")||p.StartsWith("/system"))Tabs.Visit(p.TrimStart('/'));
+            Visit();StateHasChanged();
+        }catch(RuleViolation ex)when(SessionErrors.Is(ex)){accessNotice=ex.Message;}
+        catch(Microsoft.JSInterop.JSDisconnectedException){}
+        catch(Exception ex) when (ex is not OutOfMemoryException){
+            Logger.LogWarning(ex,"Workspace layout initialization failed");
+            accessNotice=actor is null?"暂时无法读取登录信息，请重试。":"暂时无法刷新权限，正在使用上次权限。";
+        }
+    }
+    // 导航只做轻量刷新：短窗口内复用上次权限，失败保留旧 actor；不要因为一次数据库抖动打断 circuit。
+    async Task RefreshActorAsync(bool force=false){
+        if(refreshingActor)return;
+        if(!force&&actor is not null&&DateTime.UtcNow-actorReadAt<TimeSpan.FromSeconds(2))return;
+        refreshingActor=true;
+        try{
+            var next=await Service.MeAsync();actor=next;actorReadAt=DateTime.UtcNow;accessNotice=null;
+            Drafts.Bind(actor.CompanyId,actor.Id);ListState.Bind(actor.CompanyId,actor.Id);
+        }catch(RuleViolation ex)when(SessionErrors.Is(ex)){accessNotice=ex.Message;}
+        catch(Exception ex) when (ex is not OutOfMemoryException&&ex is not OperationCanceledException){
+            Logger.LogWarning(ex,"Workspace actor refresh failed");
+            accessNotice=actor is null?"暂时无法读取登录信息，请重试。":"暂时无法刷新权限，正在使用上次权限。";
+        }finally{refreshingActor=false;}
+    }
+    async Task RetryAccess(){
+        accessNotice=null;
+        try{await T.InitializeAsync(true);}catch(Microsoft.JSInterop.JSDisconnectedException){}catch(RuleViolation ex)when(SessionErrors.Is(ex)){accessNotice=ex.Message;return;}catch(Exception ex) when (ex is not OutOfMemoryException){Logger.LogWarning(ex,"Workspace layout retry failed");}
+        await RefreshActorAsync(force:true);StateHasChanged();
+    }
+    void Visit(){var path=Navigation.ToBaseRelativePath(Navigation.Uri);Tabs.Visit(path);activeKey=WorkspaceTabs.Group(path).Key;}
+    async void Changed(object? sender,LocationChangedEventArgs e){
+        try{
+            await InvokeAsync(async()=>{
+                boundary?.Recover();
+                try{await JS.InvokeVoidAsync("monoTabs.pauseList");}catch(Microsoft.JSInterop.JSDisconnectedException){}
+                Visit();StateHasChanged();
+                await RefreshActorAsync();
+                try{await JS.InvokeVoidAsync("monoTabs.write",actor?.Id.ToString()??"anonymous",(object)Tabs.Items.Select(x=>x.Url).ToArray());}catch(Microsoft.JSInterop.JSDisconnectedException){}
+                StateHasChanged();
+            });
+        }catch(Exception ex) when (ex is not OutOfMemoryException){
+            Logger.LogWarning(ex,"Workspace navigation refresh failed for {Path}",Navigation.ToBaseRelativePath(Navigation.Uri));
+        }
+    }
+    async Task Close(string key)
+    {
+        if(Drafts.IsDirty(key)&&!await JS.InvokeAsync<bool>("confirm",T["此页签有未保存内容，关闭后将丢弃。确定关闭？"]))return;
+        var index=Tabs.Items.FindIndex(x=>x.Key==key);if(index<1)return;
+        Drafts.Discard(key);ListState.Discard(key);Tabs.Items.RemoveAt(index);
+        if(activeKey==key)Navigation.NavigateTo(Tabs.Items[Math.Max(0,index-1)].Url);
+        await JS.InvokeVoidAsync("monoTabs.write",actor?.Id.ToString()??"anonymous",(object)Tabs.Items.Select(x=>x.Url).ToArray());
+    }
+    Task CloseOthers()=>CloseMany(false);
+    Task CloseAll()=>CloseMany(true);
+    async Task CloseMany(bool all)
+    {
+        var targets=Tabs.Items.Where(x=>x.Key!="home"&&(all||x.Key!=activeKey)).ToArray();
+        if(targets.Any(x=>Drafts.IsDirty(x.Key))&&!await JS.InvokeAsync<bool>("confirm",T["待关闭页签有未保存内容，关闭后将丢弃。确定继续？"]))return;
+        foreach(var tab in targets){Drafts.Discard(tab.Key);ListState.Discard(tab.Key);Tabs.Items.RemoveAll(x=>x.Key==tab.Key);}
+        if(all)Navigation.NavigateTo("/");
+        await JS.InvokeVoidAsync("monoTabs.write",actor?.Id.ToString()??"anonymous",(object)Tabs.Items.Select(x=>x.Url).ToArray());
+    }
+    void DraftChanged()=>SafeUpdate(async()=>{StateHasChanged();await JS.InvokeVoidAsync("monoTabs.guard",Drafts.Any,T["仍有未保存内容，离开后将丢弃。确定继续？"]);});
+    void TabsChanged()=>SafeUpdate(()=>{StateHasChanged();return Task.CompletedTask;});
+    void SafeUpdate(Func<Task> update){
+        try{_ = InvokeAsync(async()=>{try{await update();}catch(Microsoft.JSInterop.JSDisconnectedException){}catch(Exception ex) when (ex is not OutOfMemoryException){Logger.LogWarning(ex,"Workspace layout update failed");}});}
+        catch(Exception ex) when (ex is not OutOfMemoryException){Logger.LogWarning(ex,"Workspace layout update could not start");}
+    }
+    void LanguageChanged()=>DraftChanged();
+    public void Dispose(){T.Changed-=LanguageChanged;Drafts.Changed-=DraftChanged;Tabs.Changed-=TabsChanged;Navigation.LocationChanged-=Changed;}
+}

@@ -1,0 +1,15 @@
+<label>@T[Label]<select value="@Value" @onchange='e=>ValueChanged.InvokeAsync(e.Value?.ToString()??"all")'>
+ <option value="all">@T["全部"]</option>
+ <option value="outstanding">@T["尚有未收"]</option>
+ <option value="overdue">@T["逾期"]</option>
+ <option value="unknown">@T["待核实"]</option>
+ <option value="unpaid">@T["未回款"]</option>
+ <option value="partial">@T["部分回款"]</option>
+ <option value="review">@T["结清待复核"]</option>
+ <option value="settled">@T["已结清"]</option>
+</select></label>
+@code {
+ [Parameter]public string Label{get;set;}="合同回款";
+ [Parameter]public string Value{get;set;}="all";
+ [Parameter]public EventCallback<string> ValueChanged{get;set;}
+}

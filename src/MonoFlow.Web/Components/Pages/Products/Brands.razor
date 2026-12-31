@@ -1,0 +1,19 @@
+@page "/products/brands"
+@attribute [Authorize]
+@inject WorkspaceService Service
+@inject IJSRuntime JS
+@if(!Embedded){<PageTitle>@T["厂商／品牌"] | @T.Brand</PageTitle><div class="heading"><h1>@T["厂商／品牌"]</h1><a class="button" href="products">@T["返回产品"]</a></div>}
+<Feedback Error="@error" Success="@success" Busy="busy"/>
+@if(allowed){
+@if(model is null||!Embedded){<section class="panel"><div class="panel-head"><h2>@T["厂商／品牌"]</h2><button class="button primary" disabled="@busy" @onclick="()=>Edit(new())">@T["新增厂商／品牌"]</button></div><div class="table-wrap"><table><thead><tr><th>@T["名称"]</th><th>@T["状态"]</th><th>@T["默认"]</th><th>@T["操作"]</th></tr></thead><tbody>@foreach(var item in items){<tr><td class="text-cell">@item.Name</td><td>@T[item.Active?"启用":"停用"]</td><td>@(item.Default?T["默认"]:"")</td><td><button class="button" @onclick="()=>Edit(item)">@T["编辑"]</button></td></tr>}</tbody></table></div></section>}
+@if(model is not null){@if(Embedded){<BrandEditor Model="model" Busy="busy" Saved="Save" Cancelled="CloseEditor"/>}else{<EditDrawer Title="厂商／品牌" IsBusy="()=>busy" HasUnsavedChanges="()=>Dirty" Closed="()=>model=null"><ChildContent><Feedback Error="@error" Busy="busy"/><BrandEditor Model="model" Busy="busy" Saved="Save" Cancelled="CloseEditor"/></ChildContent></EditDrawer>}}
+}
+@code{
+ [Parameter]public bool Embedded{get;set;}[Parameter]public EventCallback Changed{get;set;}[Parameter]public EventCallback StateChanged{get;set;}
+ IReadOnlyList<ProductBrand> items=[];ProductBrand? model;bool allowed,busy;string? error,success;string original="";
+ public bool Busy=>busy;public bool Dirty=>model is not null&&original!=System.Text.Json.JsonSerializer.Serialize(model);
+ protected override async Task OnInitializedAsync(){try{(await Service.MeAsync()).Require("product.write");allowed=true;items=await Service.ProductBrandsAsync();}catch(RuleViolation ex){error=ex.Message;}}
+ void Edit(ProductBrand value){model=new(){Id=value.Id,Name=value.Name,Active=value.Active,Default=value.Default,Version=value.Version};original=System.Text.Json.JsonSerializer.Serialize(model);error=success=null;}
+ async Task CloseEditor(){if(busy)return;if(Dirty&&!await JS.InvokeAsync<bool>("confirm",T["还有未保存的修改，确定关闭？"]))return;model=null;}
+ async Task Save(){if(busy||model is null)return;busy=true;error=success=null;await StateChanged.InvokeAsync();try{await Service.SaveProductBrandAsync(model);items=await Service.ProductBrandsAsync();model=null;success="厂商／品牌已保存";await Changed.InvokeAsync();}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;await StateChanged.InvokeAsync();}}
+}

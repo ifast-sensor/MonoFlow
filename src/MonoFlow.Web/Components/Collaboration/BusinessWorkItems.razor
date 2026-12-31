@@ -1,0 +1,40 @@
+@inject CollaborationService Service
+@if(!denied)
+{
+<section class="panel"><div class="panel-head"><h2>@T["商务待办"]</h2><button class="button" disabled="@busy" @onclick="Load">@T["刷新待办"]</button></div>
+<div class="panel-body"><Feedback Error="@(pending is null?error:null)" Success="@success" Busy="@(busy&&pending is null)"/><p class="muted">@T["完成待办只记录处理结果；单据确认、签署和发货仍需各自办理。"]</p>
+<label>@T["待办状态"]<select aria-label='@T["待办状态"]' disabled="@busy" @bind="status" @bind:after="Reload"><option value="open">@T["未完成"]</option><option value="completed">@T["已完成"]</option><option value="cancelled">@T["已取消"]</option><option value="all">@T["全部"]</option></select></label></div>
+<div class="table-wrap"><table><thead><tr><th>@T["待办内容"]</th><th>@T["执行人"]</th><th>@T["期限"]</th><th>@T["状态 / 结果"]</th><th class="right">@T["操作"]</th></tr></thead><tbody>@foreach(var item in page.Items){<tr><td class="text-cell">@item.Title</td><td class="nowrap">@item.AssigneeName</td><td class="nowrap @(item.Status=="open"&&item.DueDate<BusinessDate.Today?"error":"")">@(item.DueDate?.ToString("yyyy-MM-dd")??T["未设置"])</td><td class="text-cell">@T[State(item.Status)]<p class="preserve-lines">@item.Result</p></td><td>@if(item.Status=="open"){<div class="actions">@if(item.AssigneeId==Info.Actor.Id&&Can("workitem.complete")){<button class="button" disabled="@busy" @onclick='()=>Begin(item,"complete")'>@T["登记完成"]</button>}@if(Can("workitem.assign")){<button class="button danger" disabled="@busy" @onclick='()=>Begin(item,"cancel")'>@T["取消待办"]</button>}</div>}</td></tr>}</tbody></table></div>
+@if(!busy&&error is null&&page.Total==0){<EmptyState Title='@(status=="open"?"当前没有待处理的商务事项":status=="all"?"暂未指派商务事项":"没有该状态的商务事项")' Description="@EmptyDescription"/>}
+<ListPager Total="page.Total" Page="page.Page" PageSize="page.PageSize" Busy="busy" PageChanged="Go" PageSizeChanged="Resize"/>
+@if(pending is not null){<DocumentActionDialog Title="@(action=="complete"?"登记完成":"取消待办")" Error="@error" Busy="busy" Closed="()=>pending=null"><p>@pending.Title</p><label>@T[action=="complete"?"处理结果":"取消原因"]<textarea aria-label='@T["待办处理说明"]' @bind="result" @bind:event="oninput" maxlength="1000"/></label><div class="actions"><button type="button" class="button" disabled="@busy" @onclick="()=>pending=null">@T["取消"]</button><button type="button" class="button primary" disabled="@busy" @onclick="Act">@T["确认处理待办"]</button></div></DocumentActionDialog>}
+
+</section>
+}
+@code{
+ [Parameter,EditorRequired]public CollaborationInfo Info{get;set;}=default!;[Parameter]public EventCallback AccessDenied{get;set;}ListQuery query=new();PageResult<WorkItem> page=new([],0,1,20);string status="open",action="",result="";WorkItem? pending;Guid key;string? error,success;bool busy,denied,accessDeniedPending;long request;
+ bool Can(string p)=>Info.Actor.Can(p,Info.Document.Access);static string State(string s)=>s switch{"open"=>"未完成","completed"=>"已完成",_=>"已取消"};
+ string EmptyDescription=>Can("workitem.assign")?"已完成和已取消的事项可切换状态查看。":"当前只显示分配给你的商务任务；已完成和已取消的事项可切换状态查看。";
+ protected override Task OnInitializedAsync()=>Load();
+ async Task Load(){
+  var current=++request;busy=true;error=null;
+  try{var loaded=await Service.TasksAsync(new(){Page=query.Page,PageSize=query.PageSize},Info.Document.Target,false,status);if(current!=request)return;page=loaded;query.Page=page.Page;}
+  catch(RuleViolation ex){
+   if(current!=request)return;page=new([],0,1,query.PageSize);
+   // 页面缓存的协作信息可能已过期；权限拒绝交给父级重读，不在原地留错误块。
+   if(ex.Code=="access_denied"){denied=true;error=null;accessDeniedPending=true;return;}
+   error=ex.Message;
+  }
+  finally{if(current==request)busy=false;}
+ }
+ // 等本轮渲染完成后再通知父级重读协作信息，避免在初始化过程中触发布局重绘。
+ protected override async Task OnAfterRenderAsync(bool firstRender){
+  if(!accessDeniedPending)return;
+  accessDeniedPending=false;
+  await AccessDenied.InvokeAsync();
+ }
+ Task Reload(){query.Page=1;return Load();}Task Go(int n){query.Page=n;return Load();}Task Resize(int n){query.PageSize=n;return Reload();}
+ void Begin(WorkItem item,string mode){pending=item;action=mode;result="";key=Guid.NewGuid();error=success=null;}
+
+ async Task Act(){if(busy||pending is null)return;busy=true;error=success=null;try{await Service.ActAsync(new(pending.Id,pending.Version,key,action,result));pending=null;await Load();success="待办处理已保存";}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}}
+}

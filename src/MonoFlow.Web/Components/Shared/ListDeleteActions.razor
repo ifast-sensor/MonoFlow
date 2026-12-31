@@ -1,0 +1,13 @@
+@if(Actor?.Has(MonoFlow.Application.DeleteKinds.ViewPermission(Kind))==true&&MonoFlow.Application.DeleteKinds.CanRemove(Actor,Kind,true))
+{
+    <BulkDeleteBar @key="Kind" Kind="@Kind" Selection="Selection" Changed="Changed" Deleted="Deleted" ReasonLabel="@ReasonLabel" ReviewMessage="@ReviewMessage"/>
+}
+@code {
+    [Parameter,EditorRequired] public string Kind {get;set;}="";
+    [Parameter,EditorRequired] public Actor? Actor {get;set;}
+    [Parameter,EditorRequired] public BulkSelection Selection {get;set;}=default!;
+    [Parameter] public EventCallback Changed {get;set;}
+    [Parameter] public EventCallback Deleted {get;set;}
+    [Parameter] public string? ReasonLabel {get;set;}
+    [Parameter] public string? ReviewMessage {get;set;}
+}

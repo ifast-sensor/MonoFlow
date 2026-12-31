@@ -1,0 +1,105 @@
+@inject WorkspaceDrafts Drafts
+@inject NavigationManager Navigation
+@inject IJSRuntime JS
+<NavigationLock OnBeforeInternalNavigation="BeforeNavigate"/>
+<div class="composer" id="@dropId">
+ <Feedback Error="@Error"/>
+ <div class="composer-box">
+  <div class="composer-drop-hint" aria-hidden="true">@T["松开鼠标，添加附件"]</div>
+  <ConversationFileUpload @ref="files" Compact="true" ConversationId="ConversationId" DropTargetId="@(DropTargetId.Length>0?DropTargetId:dropId)" Disabled="@(InputDisabled)" Changed="Track"/>
+  @if(mentions.Count>0){<div class="composer-mentions">@foreach(var mention in mentions){<span class="mention-chip" @key="mention.Id"><span>@@@MentionTag(mention)</span><button type="button" class="mention-remove" data-conversation-remove-mention="@mention.Id" aria-label='@T["移除提及"]' title='@T["移除提及"]' disabled="@InputDisabled" @onclick="()=>RemoveMention(mention)"><svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8"/></svg></button></span>}</div>}
+  <div class="composer-input @(CurrentSuggestion is not null?"has-suggestion":"")">
+   <textarea id="@(dropId+"-input")" @ref="inputElement" data-conversation-input enterkeyhint="send" title='@T[Appending?"Enter 追加指令，Shift+Enter 换行；可直接粘贴图片或文件":"Enter 发送，Shift+Enter 换行；可直接粘贴图片或文件"]' aria-label='@T[Group?"发给群聊":"发给小易"]' aria-describedby="@(CurrentSuggestion is not null?suggestionId:null)" @bind:get="Text" @bind:set="Input" @bind:event="oninput" @onpaste="()=>pasted=true" @onkeydown="MentionKey" maxlength="4000" rows="2" placeholder="@(CurrentSuggestion??T[Group?"和团队讨论，或请小易查资料、整理附件、准备业务单据…":"查业务、整理资料、准备单据…"])"></textarea>
+   @if(MentionCandidates is {Count:>0} candidates){<div class="composer-mention-options" role="listbox" aria-label='@T["选择提及对象"]'>
+    @for(var i=0;i<candidates.Count;i++){var candidate=candidates[i];<button @key="candidate.Id" type="button" role="option" aria-selected="@(i==mentionIndex?"true":"false")" class="composer-mention-option" data-conversation-mention="@candidate.Id" data-conversation-mention-complete="@(candidate==ConversationMention.Xiaoyi&&ConversationMentionInput.CompleteLength(Text,mentionStart)>0?"true":null)" disabled="@InputDisabled" @onclick="()=>SelectMention(candidate)"><strong>@@@MentionName(candidate)</strong>@if(candidate==ConversationMention.Xiaoyi){<small>小易 · Xiaoyi</small>}else if(Members.FirstOrDefault(m=>m.Id.ToString()==candidate.Id)?.Login is {Length:>0} login){<small>@login</small>}</button>}
+   </div>}
+   @if(CurrentSuggestion is not null){<button type="button" id="@suggestionId" class="composer-suggestion-accept" data-conversation-accept tabindex="-1" aria-label='@T["接受下一步建议"]' title='@T["填入后可修改，按 Enter 发送"]' @onclick="AcceptSuggestion"><span class="suggestion-key"><kbd>Tab</kbd> @T["接受"]</span><span class="suggestion-touch">@T["点按接受"]</span></button>}
+  </div>
+  @if(files?.HasFiles==true&&string.IsNullOrWhiteSpace(Text)&&!InputDisabled&&!voiceActive){<p class="composer-voice-hint">@T[voiceAvailable?"可点麦克风补充说明，核对文字后与附件一起发送。":"可用手机键盘的语音输入补充说明，核对文字后与附件一起发送。"]</p>}
+  <div class="composer-toolbar"><div class="composer-tools"><ConversationConfirmationPicker Group="Group" Mode="@ConfirmationMode" ModeChanged="ChangeConfirmationMode" Disabled="@(InputDisabled||Running)"/>@if(files?.Uploading==true){<span class="upload-status" role="status">@T["附件上传中，可以继续输入文字。"]</span>}</div>
+   <div class="composer-actions">
+    <BrowserVoiceInput InputId="@(dropId+"-input")" Disabled="@(InputDisabled||submitting)" AvailableChanged="value=>voiceAvailable=value" ActiveChanged="value=>voiceActive=value"/>
+    @if(ShowStop){<button type="button" data-conversation-stop class="composer-send composer-stop" aria-label='@T[stopping?"正在停止…":"停止本轮"]' title='@T[stopping?"正在停止…":"停止本轮"]' disabled="@stopping" @onclick="Stop"><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1"/></svg></button>}
+    <button type="button" data-conversation-send class="composer-send" hidden="@ShowStop" aria-label="@SendLabel" title="@SendLabel" disabled="@(!CanSend||!Group&&!AgentReady)" @onclick="()=>Send(!Group)"><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+   </div>
+  </div>
+ </div>
+ @if(Group){<details class="composer-sharing"><summary>@T.Format("发送给 {0} 位群成员",Members.Count)</summary><p>@T.Format("当前群成员：{0}。成员按查看权限共享内容；发起操作的成员按自己的权限准备，由具备全部操作权限的成员确认。新建客户、报价和订单由确认人负责。",string.Join("、",Members.Select(m=>m.Name)))</p></details>}
+</div>
+@code{
+ [Parameter]public Guid ConversationId{get;set;}
+ [Parameter]public string? Error{get;set;}
+ [Parameter]public string DropTargetId{get;set;}="";
+ [Parameter]public string ConfirmationMode{get;set;}="manual";
+ [Parameter]public EventCallback<string> ConfirmationModeChanged{get;set;}
+ [Parameter]public bool Group{get;set;}
+ [Parameter]public string Text{get;set;}="";
+ [Parameter]public EventCallback<string> TextChanged{get;set;}
+ [Parameter]public IReadOnlyList<string> Suggestions{get;set;}=[];
+ [Parameter]public bool Processing{get;set;}
+ [Parameter]public bool Running{get;set;}
+ [Parameter]public bool AgentReady{get;set;}
+ [Parameter]public bool CanStop{get;set;}
+ [Parameter]public bool CanAppend{get;set;}
+ [Parameter]public Guid RunningExecutor{get;set;}
+ [Parameter]public Guid ViewerId{get;set;}
+ [Parameter]public IReadOnlyList<ConversationMember> Members{get;set;}=[];
+ [Parameter]public EventCallback<ConversationComposerSubmission> Submitted{get;set;}
+ [Parameter]public EventCallback Stopped{get;set;}
+ ElementReference inputElement;
+ readonly string suggestionId="conversation-suggestion-"+Guid.NewGuid().ToString("N");
+ ConversationFileUpload? files;readonly string dropId="conversation-compose-"+Guid.NewGuid().ToString("N");Guid key=Guid.NewGuid();string fingerprint="",draftKey="";bool submitting,disposed;
+ readonly List<ConversationMention> mentions=[];bool pasted,stopping,voiceAvailable,voiceActive;int mentionStart=-1,mentionIndex;
+ IReadOnlyList<ConversationMember> MentionMembers=>Members.Where(m=>m.Active&&m.Id!=ViewerId).ToArray();
+ IReadOnlyList<ConversationMention> MentionCandidates=>ConversationMentionInput.Candidates(Text,mentionStart,MentionMembers,mentions);
+ string MentionName(ConversationMention mention)=>mention.Type=="assistant"?T["小易"]:mention.Name??"";
+ string MentionTag(ConversationMention mention)=>mention.Type=="user"&&Members.Count(m=>m.Name==mention.Name)>1&&Members.FirstOrDefault(m=>m.Id.ToString()==mention.Id)?.Login is {Length:>0} login?MentionName(mention)+" · "+login:MentionName(mention);
+ bool InputDisabled=>Processing;
+ bool CanSend=>(!Processing||Running&&CanAppend)&&(!Running||Group||CanAppend)&&!stopping&&!submitting&&!voiceActive&&files?.Uploading!=true&&(files?.HasFiles!=true||files.Ready)&&HasContent;
+ bool HasContent=>!string.IsNullOrWhiteSpace(Text)||files?.HasFiles==true;
+ // 共用一个操作位置：有补充内容时发送，清空或发送成功后恢复停止。
+ bool ShowStop=>(Processing||Running)&&CanStop&&(stopping||!HasContent||Running&&!Group&&!CanAppend);
+ Guid Executor=>!Group&&Running&&CanAppend?RunningExecutor:ViewerId;
+ bool Appending=>!Group&&Running&&CanAppend;
+ string SendLabel=>T[Appending?"追加指令":Group?"发送消息":"发送"];
+ async Task Stop(){if(stopping)return;stopping=true;try{await Stopped.InvokeAsync();}catch{stopping=false;throw;}}
+ bool Dirty=>mentions.Count>0||!string.IsNullOrWhiteSpace(Text)||files?.HasFiles==true;
+ string? CurrentSuggestion=>Text.Length==0&&!voiceActive&&!Processing&&!Running&&!submitting&&AgentReady?Suggestions.FirstOrDefault(s=>!string.IsNullOrWhiteSpace(s)&&s.Length<=4000):null;
+ protected override void OnInitialized(){base.OnInitialized();draftKey=WorkspaceTabs.Group(Navigation.ToBaseRelativePath(Navigation.Uri)).Key;Drafts.Open(draftKey);}
+ protected override void OnParametersSet(){if(!Running&&!Processing)stopping=false;}
+ protected override async Task OnAfterRenderAsync(bool firstRender){try{await JS.InvokeVoidAsync("monoComposer.layout",inputElement);}catch(JSDisconnectedException){}}
+ async Task ChangeConfirmationMode(string mode){if(!InputDisabled&&!Running)await ConfirmationModeChanged.InvokeAsync(mode);}
+ async Task Input(string value)
+ {
+  Text=value;
+  var length=Group&&!mentions.Contains(ConversationMention.Xiaoyi)&&!pasted?ConversationMentionInput.CompleteLength(Text,mentionStart):0;
+  if(length>0&&Text.Length>mentionStart+length)ApplyMention(ConversationMention.Xiaoyi,length);
+  else mentionStart=Group&&!pasted?ConversationMentionInput.Find(Text,MentionMembers):-1;
+  mentionIndex=0;
+  pasted=false;await TextChanged.InvokeAsync(Text);Track();
+ }
+ void MentionKey(KeyboardEventArgs e){if(e.Key=="Escape")mentionStart=-1;else if(MentionCandidates.Count>0&&e.Key is "ArrowDown" or "ArrowUp")mentionIndex=(mentionIndex+(e.Key=="ArrowDown"?1:-1)+MentionCandidates.Count)%MentionCandidates.Count;}
+ void ApplyMention(ConversationMention mention,int length){Text=Text[..mentionStart]+Text[(mentionStart+length)..].TrimStart(' ','\t','　');if(!mentions.Any(m=>m.Type==mention.Type&&m.Id==mention.Id))mentions.Add(mention);mentionStart=-1;mentionIndex=0;}
+ async Task SelectMention(ConversationMention mention){if(mentionStart<0||InputDisabled||!MentionCandidates.Contains(mention))return;ApplyMention(mention,Text.Length-mentionStart);await TextChanged.InvokeAsync(Text);Track();await inputElement.FocusAsync(preventScroll:true);}
+ async Task RemoveMention(ConversationMention mention){if(InputDisabled)return;mentions.Remove(mention);mentionStart=-1;Track();await inputElement.FocusAsync(preventScroll:true);}
+ void Track(){if(disposed)return;Drafts.Track(draftKey,new object(),Dirty);StateHasChanged();}
+ async Task Send(bool invoke)
+ {
+  if(!CanSend||invoke&&!AgentReady)return;
+  var length=Group&&!mentions.Contains(ConversationMention.Xiaoyi)?ConversationMentionInput.CompleteLength(Text,mentionStart):0;
+  if(length>0){ApplyMention(ConversationMention.Xiaoyi,length);await TextChanged.InvokeAsync(Text);Track();if(!CanSend){await inputElement.FocusAsync();return;}}
+  var uploads=files?.Uploads??[];var current=System.Text.Json.JsonSerializer.Serialize(new{Text,invoke,Executor,mentions,files=uploads.Select(f=>new{f.Id,f.Name,f.Size,f.Sha256})});if(current!=fingerprint){key=Guid.NewGuid();fingerprint=current;}
+  submitting=true;try{await Submitted.InvokeAsync(new(key,Text,invoke,Executor,uploads){Mentions=mentions.ToArray()});}finally{submitting=false;Track();}
+ }
+ async Task AcceptSuggestion()
+ {
+  var suggestion=CurrentSuggestion;if(suggestion is null)return;
+  Text=suggestion;mentionStart=-1;await TextChanged.InvokeAsync(Text);Track();await inputElement.FocusAsync();
+ }
+ public async Task QuoteAsync(string source){if(InputDisabled)return;Text=ConversationQuote.Append(Text,source);mentionStart=-1;await TextChanged.InvokeAsync(Text);Track();await inputElement.FocusAsync();}
+ public async Task MarkSent(){files?.Clear();Text="";mentions.Clear();mentionStart=-1;pasted=false;fingerprint="";key=Guid.NewGuid();Drafts.Clear(draftKey);await TextChanged.InvokeAsync(Text);Track();}
+ public IReadOnlyList<StagedUploadFile> DetachFiles()=>files?.DetachReady()??[];
+ public async Task<bool> RequestDiscardAsync(){if(!Dirty)return true;if(!await JS.InvokeAsync<bool>("confirm",T["还有未发送的消息或附件，离开后将丢弃。确定继续？"]))return false;await MarkSent();return true;}
+ async Task BeforeNavigate(LocationChangingContext context){if(!Dirty||!Drafts.IsDirty(draftKey))return;if(context.TargetLocation==Navigation.Uri)return;if(!await JS.InvokeAsync<bool>("confirm",T["还有未发送的消息或附件，离开后将丢弃。确定继续？"]))context.PreventNavigation();else Drafts.Clear(draftKey);}
+ public override void Dispose(){disposed=true;Drafts.Clear(draftKey);base.Dispose();}
+}

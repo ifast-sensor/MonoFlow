@@ -1,0 +1,21 @@
+@if(Tabs.Items.Count == 0)
+{
+    @ChildContent
+}
+else if(Tabs.Items.FirstOrDefault(t => t.Path == Name) is { } tab)
+{
+    <div id="@tab.PanelId" role="tabpanel" aria-labelledby="@tab.Id" hidden="@(Tabs.Active != Name)" tabindex="0" class="internal-tab-panel">
+        @if(visited){@ChildContent}
+    </div>
+}
+@code {
+    [CascadingParameter] public DocumentTabs Tabs { get; set; } = default!;
+    [Parameter, EditorRequired] public string Name { get; set; } = "";
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+    bool visited;
+    protected override void OnParametersSet()
+    {
+        // Retain editors and selected files after the first visit; switching tabs never reloads the document.
+        if(Tabs.Active == Name) visited = true;
+    }
+}

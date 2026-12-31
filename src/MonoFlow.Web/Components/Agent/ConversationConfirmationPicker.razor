@@ -1,0 +1,35 @@
+<details class="confirmation-picker" data-floating-menu data-menu-placement="above" @key="(Disabled,SelectedMode)">
+ <summary aria-label='@T["确认方式"]' aria-disabled="@(Disabled?"true":"false")" tabindex="@(Disabled?-1:0)" title='@T["确认方式"]' @onclick:preventDefault="Disabled">
+  @ModeIcon(SelectedMode=="automatic")
+  <span>@T[SelectedMode=="automatic"?"自动处理（必要时询问）":"每次询问"]</span>
+  <svg class="chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+ </summary>
+ <div class="account-popup confirmation-popup" role="group" aria-label='@T["确认方式"]'>
+  <div class="picker-heading">@T["确认方式"]</div>
+  @foreach(var option in Options){
+   <button type="button" class="mode-option" data-confirmation-mode="@option.Value" aria-pressed="@(SelectedMode==option.Value?"true":"false")" disabled="@(Disabled||selecting is not null)" @onclick="()=>Select(option.Value)">
+    @ModeIcon(option.Value=="automatic")
+    <span class="option-copy"><span class="option-title">@T[option.Title]</span><span class="option-description">@T[Group&&option.Value=="manual"?"保存前，由任一有权限的群成员核对并确认。":option.Description]</span></span>
+    <svg class="option-check" viewBox="0 0 20 20" aria-hidden="true"><path d="m4 10 4 4 8-8"/></svg>
+   </button>
+  }
+  <p class="picker-note">@T[Group?"仅用于你在本群后续发起的请求，按你的权限执行；已有提案仍需确认。":"仅用于本会话后续请求，不会执行已有待确认提案。"]</p>
+ </div>
+</details>
+@code{
+ [Parameter]public bool Group{get;set;}
+ [Parameter]public string Mode{get;set;}="manual";
+ [Parameter]public bool Disabled{get;set;}
+ [Parameter]public EventCallback<string> ModeChanged{get;set;}
+ string? selecting;
+ string SelectedMode=>selecting??Mode;
+ static RenderFragment ModeIcon(bool automatic)=> @<svg class="mode-icon" viewBox="0 0 24 24" aria-hidden="true">
+  @if(automatic){<path d="m13 2-9 12h7l-1 8 10-12h-7l1-8Z"/>}
+  else{<path d="M12 3 4 6v6c0 5 8 9 8 9s8-4 8-9V6l-8-3Z"/><path d="m8 12 3 3 5-6"/>}
+ </svg>;
+ static readonly (string Value,string Title,string Description)[] Options=[
+  ("manual","每次询问","保存业务变更前，由你核对并确认。"),
+  ("automatic","自动处理（必要时询问）","小易按你的要求处理，需要你决定时再询问。")];
+ // 选择立即反馈；保存后以父级结果为准，失败时恢复原选项。
+ async Task Select(string mode){if(Disabled||selecting is not null||mode==Mode)return;selecting=mode;try{await ModeChanged.InvokeAsync(mode);}finally{selecting=null;}}
+}

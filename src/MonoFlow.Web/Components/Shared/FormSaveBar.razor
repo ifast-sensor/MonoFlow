@@ -1,0 +1,9 @@
+<div class="form-save-bar">
+    <span role="status">@T[Busy?"保存中…":Dirty is true?"有修改尚未保存":Dirty is false?"修改已保存":"保存当前表单"]</span>
+    <div class="actions">@ChildContent</div>
+</div>
+@code {
+    [Parameter] public bool? Dirty {get;set;}
+    [Parameter] public bool Busy {get;set;}
+    [Parameter] public RenderFragment? ChildContent {get;set;}
+}

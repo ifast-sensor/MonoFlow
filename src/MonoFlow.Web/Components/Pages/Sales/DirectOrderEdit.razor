@@ -1,0 +1,75 @@
+@page "/orders/new"
+@page "/orders/{Id:guid}/edit"
+@attribute [Authorize]
+@inject SalesService Sales
+@inject WorkspaceService Workspace
+@inject NavigationManager Navigation
+@inject OperationNotices Notices
+@inject WorkspaceDrafts Drafts
+@inject WorkspaceTabs Tabs
+@inject IJSRuntime JS
+<PageTitle>@T["订单草稿 | 易单"]</PageTitle>
+<div class="heading"><div><h1>@(document is null?T["新建订单"]:T.Format("编辑 {0}",document.Number))</h1><p>@T["选择客户与 SKU，核对成交内容；保存后可确认订单，交付资料可稍后补齐。"]</p></div><div class="actions">@if(ready&&Id is null){<a class="button" href="@($"/orders/new?draft={anotherDraft}")">@T["另建一张"]</a>}<a class="button" href="@(DocumentNavigation.LocalReturn(ReturnTo)??(Id is null?"orders":$"orders/{Id}"))">@T["返回"]</a></div></div>
+<Feedback Error="@error" Busy="busy"/>
+@if(document?.SourceQuotationId is not null){<p class="muted">@T["本订单来自报价，草稿明细可按实际采购调整；原报价与来源记录保留。"]</p>}
+@if(ready){
+<DocumentFlow State="DocumentProgressState.Order(document)" Target="@(document is null?null:new DocumentFlowTarget("order",document.Id))" Version="@(document?.Version??0)" ShowActions="false" EditableChanged="value=>flowEditable=value"/>
+<WorkspaceDraftNotice Restored="restored" Stale="@(draft.Version!=(document?.Version??0))" Reload="ReloadDraft"/>
+
+<EditForm Model="draft" OnSubmit="Save" FormName="direct-order"><fieldset disabled="@(busy||!flowEditable)"><section class="panel"><div class="panel-head"><h2>@T["订单资料"]</h2></div><div class="panel-body"><div class="form-grid"><label>@T["客户"]<strong>@(customerName.Length==0?T["请选择客户"]:customerName)</strong></label><label>@T["币种"]<span>@T["CNY · 人民币"]</span></label></div>@if(document is null){<BusinessPicker Selected="PickCustomer"/>}<div class="document-info-contact"><ContactEditor CustomerId="draft.CustomerId" @bind-Value="draft.Contact" Label="订单联系人" Editable="true"/></div><div class="form-grid"><label class="wide">@T["业务标题（可选）"]<InputText aria-label='@T["业务标题"]' @bind-Value="draft.Title" maxlength="120" placeholder='@T["优先填写合同或项目标题；留空时新订单按客户和主要产品生成"]'/></label></div><div class="form-grid"><label>@T["订单日期"]<DateInput aria-label='@T["订单日期"]' @bind-Value="draft.Date" disabled="@(document is not null)"/></label></div></div></section>
+
+<section class="panel"><div class="panel-head"><h2>@T["产品与服务明细"]</h2><small>@T["单价按所选口径填写；税率须明确"]</small></div><div class="panel-body"><BusinessPicker Products="true" Selected="AddSku"/></div><SalesLineEditor Lines="draft.Lines" @bind-PriceBasis="draft.PriceBasis" Document="document" CanOverride="CanOverride" LineName="LineName" LineHint="LineHint" ApplyTier="ApplyTier" Changed="StateHasChanged"/>@if(draft.Lines.Count==0){<EmptyState Title="选择 SKU 并加入订单"/>}
+<div class="panel-body form-grid"><label>@T["整单优惠总价（含税）"]<InputNumber aria-label='@T["整单优惠总价"]' step="0.01" min="0.01" @bind-Value="draft.NegotiatedGross" disabled="@(!CanOverride)"/><span class="muted">@T["留空按明细合计；填写的是最终成交总额。"]</span></label><label>@T["价格调整说明"]<InputTextArea aria-label='@T["价格调整说明"]' @bind-Value="draft.DiscountReason" maxlength="1000"/></label></div>
+@if(Preview is PricingTotals totals){<div class="sales-preview"><span>@T["优惠前"] @SalesUi.Money(totals.OriginalGross)</span><span>@T["未税"] @SalesUi.Money(totals.Net) · @T["税额"] @SalesUi.Money(totals.Tax)</span><strong>@T["最终含税总额"] ¥@SalesUi.Money(totals.Gross)</strong></div>}else{<p class="panel-body muted">@T["请填写有效明细和优惠总价后计算合计。"]</p>}
+</section><section class="panel"><div class="panel-body"><label>@T["订单条款"]<InputTextArea aria-label='@T["订单条款"]' @bind-Value="draft.Terms" maxlength="4000"/></label></div></section><FormSaveBar Dirty="@(Id is null||FingerprintDraft()!=baseline)" Busy="busy"><button class="button primary" type="submit">@T["保存订单草稿"]</button></FormSaveBar></fieldset></EditForm>
+
+}
+@if(ready){<FoldPanel Title="@T["客户开票信息"]" Open="true"><div class="panel-body"><BillingEditor @bind-Value="draft.Billing" Editable="ready"/><label>@T["客户采购日期"]<DateInput @bind-Value="draft.CustomerPoDate" disabled="@(!ready)"/></label></div></FoldPanel>}
+@code{
+bool flowEditable=true;
+[SupplyParameterFromQuery(Name="returnTo")]public string? ReturnTo{get;set;}
+[Parameter]public Guid? Id{get;set;}[SupplyParameterFromQuery(Name="draft")]public Guid? TemporaryDraft{get;set;}Actor? actor;SalesDocument? document;OrderDraft draft=new(){PriceBasis=PricingCalculator.Inclusive};Dictionary<Guid,(string Name,string Hint)> names=[];string customerName="";string? error;bool ready,busy;string baseline="";
+bool CanOverride=>actor is not null&&ResourceAuthorization.For("order",document?.Access??new(actor.CompanyId,actor.Id)).Can(actor,"order.price.override");
+PricingTotals? Preview{get{try{return PricingCalculator.Calculate(draft.Lines.Select(l=>new SalesLine{Id=l.Id,Unit=l.Unit,Kind=l.Kind,Quantity=l.Quantity,UnitPrice=l.UnitPrice,GrossUnitPrice=l.GrossUnitPrice,DiscountPercent=l.DiscountPercent,TaxRate=l.TaxRate}).ToList(),draft.NegotiatedGross);}catch(RuleViolation){return null;}}}
+protected override async Task OnParametersSetAsync()
+{
+    if(loadedRoute==Navigation.Uri)return;loadedRoute=Navigation.Uri;KeepDraft();ready=false;error=null;names.Clear();
+    try{
+        actor=await Workspace.MeAsync();document=Id is null?null:await Sales.OrderAsync(Id.Value);
+        var access=document?.Access??new(actor.CompanyId,actor.Id);ResourceAuthorization.For("order",access).Require(actor,"order.view");ResourceAuthorization.For("order",access).Require(actor,"order.write");ResourceAuthorization.For("order",access).Require(actor,"order.amount.read");
+        if(document is not null&&document.Status!="draft")throw new RuleViolation("仅订单草稿可编辑成交内容。");
+        if(document is null){draft=new(){PriceBasis=PricingCalculator.Inclusive};customerName="";}
+        else{
+            customerName=document.CustomerName;draft=new(){Id=document.Id,Version=document.Version,Billing=document.Billing,CustomerPoDate=document.CustomerPoDate,Contact=document.BusinessContact,CustomerId=document.CustomerId,Date=document.Date,Title=document.Title,PriceBasis=document.PriceBasis,Terms=document.Terms??"",NegotiatedGross=document.NegotiatedGross,DiscountReason=document.DiscountReason??"",Lines=document.Lines.Select(l=>QuoteLineInput.From(l)).ToList()};
+            foreach(var l in document.Lines)names[l.Id]=(l.ProductName,$"{l.Unit} · {T[l.PriceSource=="sku"?"规格价格":l.PriceSource=="tier"?"阶梯价":"手动定价"]}");
+        }
+        baseline=System.Text.Json.JsonSerializer.Serialize(draft);ready=true;
+    }catch(RuleViolation ex){error=ex.Message;}
+    RestoreDraft();
+}
+Task PickCustomer(PickerItem c){draft.Contact=null;draft.Billing=null;draft.CustomerId=c.Id;customerName=c.Code+" · "+c.Name;return Task.CompletedTask;}
+async Task AddSku(PickerItem p){if(busy)return;busy=true;error=null;try{if(draft.Lines.Count>=100)throw new RuleViolation("最多 100 行。");var line=await Sales.NewSkuLineAsync(p.Id,p.SpecificationId!.Value,p.SpecificationVersion!.Value);var product=await Workspace.ProductAsync(p.Id);draft.Lines.Add(line);names[line.Id]=(product.Name,product.Unit);}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}}
+async Task ApplyTier(QuoteLineInput line){busy=true;error=null;try{if(line.CustomSpecifications is not null)throw new RuleViolation("定制规格请填写本次成交单价。");var s=line.SpecificationId is Guid sku?await Sales.SuggestSpecificationAsync(line.ProductId,sku,line.Quantity):await Sales.SuggestAsync(line.ProductId,line.Quantity);s.ApplyTo(line);line.DiscountPercent=0;names[line.Id]=(s.Name,$"{s.Unit} · {T[line.SpecificationId is null?"阶梯价":"规格价格"]}");}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}}
+string LineName(Guid id)=>names.GetValueOrDefault(id).Name??"";string LineHint(Guid id)=>names.GetValueOrDefault(id).Hint??"";
+
+async Task Save(){if(busy)return;busy=true;error=null;try{var id=await Sales.SaveOrderDraftAsync(draft,Guid.NewGuid());suppressDraft=true;Drafts.Clear(draftKey);restored=false;if(Id is null)Tabs.Replace(draftKey,"/orders/"+id);Notices.Show("订单草稿已保存");Navigation.NavigateTo(Id.HasValue?(DocumentNavigation.LocalReturn(ReturnTo)??$"orders/{id}"):DocumentNavigation.Link($"orders/{id}",ReturnTo));}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}}
+}
+
+@code{
+ string draftKey="",loadedRoute="";bool restored,suppressDraft;readonly Guid anotherDraft=Guid.NewGuid();
+ sealed record OrderEditState(OrderDraft Draft, Dictionary<Guid,(string Name,string Hint)> Names, string Customer, string Baseline);
+ void KeepDraft(){if(!suppressDraft&&ready&&actor is not null&&draftKey.Length>0)Drafts.Track(draftKey,new OrderEditState(draft, new(names), customerName, baseline),ready&&ready&&FingerprintDraft()!=baseline);}
+ string FingerprintDraft()=>System.Text.Json.JsonSerializer.Serialize(draft);
+ void RestoreDraft()
+ {
+  if(actor is null)return;Drafts.Bind(actor.CompanyId,actor.Id);
+  draftKey=WorkspaceTabs.Group(Navigation.ToBaseRelativePath(Navigation.Uri)).Key;Drafts.Open(draftKey);restored=false;suppressDraft=false;
+  var cached=Drafts.Read<OrderEditState>(draftKey);
+  if(cached is not null&&ready&&ready){draft=cached.Draft;baseline=cached.Baseline;restored=true;names=cached.Names;customerName=cached.Customer;}
+  else if(cached is not null)Drafts.Clear(draftKey);
+  var number=document?.Number;if(number is not null)Tabs.Title(draftKey,number);
+ }
+ protected override Task OnAfterRenderAsync(bool firstRender){KeepDraft();return base.OnAfterRenderAsync(firstRender);}
+ public override void Dispose(){KeepDraft();base.Dispose();}
+ async Task ReloadDraft(){suppressDraft=true;Drafts.Clear(draftKey);restored=false;loadedRoute="";await OnParametersSetAsync();}
+}

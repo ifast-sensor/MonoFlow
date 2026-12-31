@@ -1,0 +1,14 @@
+<EditForm Model="Model" OnSubmit="Saved" FormName="category-editor"><fieldset disabled="@Busy">
+ <label>@T["分类名称"]<InputText aria-label='@T["分类名称"]' @bind-Value="Model.Name" maxlength="80"/></label>
+ <label>@T["上级分类"]<InputSelect aria-label='@T["上级分类"]' @bind-Value="Model.ParentId"><option value="">@T["无上级分类"]</option>@foreach(var c in Categories.Where(c=>c.Id!=Model.Id&&(c.Active||c.Id==Model.ParentId))){<option value="@c.Id">@c.Name @(!c.Active?T["（停用）"]:"")</option>}</InputSelect></label>
+ <label class="check"><InputCheckbox @bind-Value="Model.Active"/>@T["启用"]</label>
+ <p class="muted">@T["停用后不能新增关联型号或下级分类，已有资料和单据保留。"]</p>
+ <div class="catalog-editor-actions"><button class="button" type="button" @onclick="Cancelled">@T["取消"]</button><button class="button primary" type="submit">@T[Busy?"保存中…":"保存分类"]</button></div>
+</fieldset></EditForm>
+@code{
+ [Parameter,EditorRequired]public Category Model{get;set;}=default!;
+ [Parameter]public IReadOnlyList<Category> Categories{get;set;}=[];
+ [Parameter]public bool Busy{get;set;}
+ [Parameter]public EventCallback Saved{get;set;}
+ [Parameter]public EventCallback Cancelled{get;set;}
+}

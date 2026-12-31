@@ -1,0 +1,64 @@
+@inject IJSRuntime JS
+<div id="@localId" class="file-source-picker @(Compact?"compact":"")" data-file-source-picker>
+ <details class="file-source-menu" open="@(!Compact)">
+  <summary aria-label='@T["添加附件"]' aria-disabled="@(Disabled?"true":"false")"><span aria-hidden="true">＋</span><span class="picker-caption">@T["添加附件"]</span></summary>
+  <div class="file-source-options">
+   @foreach(var input in inputs){
+    var active=IsActive(input);
+    <label @key="input.Id" hidden="@(!active)" class="file-source-option @(Disabled?"disabled":"")">
+     <span>@T[Label(input.Source)]</span>
+     <InputFile id="@input.Id" OnChange="e=>OnSelectedAsync(input.Id,e)" disabled="@(Disabled||!active)" multiple="@(Multiple&&input.Source!=Source.Camera)" accept="@(input.Source==Source.File?Accept:"image/jpeg,image/png")" capture="@(input.Source==Source.Camera?"environment":null)" aria-label="@T[Label(input.Source)]"/>
+    </label>
+   }
+   @if(Hint.Length>0){<small>@Hint</small>}
+   <small>@T["微信文件请先保存到手机，再选择上传。"] <a href="xiaoyi/help?topic=mobile-upload" target="_blank" rel="noopener">@T["查看方法"]</a></small>
+  </div>
+ </details>
+ @if(!Compact){<small class="picker-hint">@T["也可拖入文件。照片支持 JPEG、PNG；HEIC 请先转为 JPEG。"]</small>}
+</div>
+@code{
+ [Parameter]public bool Compact{get;set;}
+ [Parameter]public bool Disabled{get;set;}
+ [Parameter]public bool Multiple{get;set;}
+ [Parameter]public string Accept{get;set;}="";
+ [Parameter]public string DropTargetId{get;set;}="";
+ // Host-supplied, already localized: the picker stays free of business limits.
+ [Parameter]public string Hint{get;set;}="";
+ [Parameter]public EventCallback<FileSelectionBatch> Selected{get;set;}
+ enum Source{Camera,Album,File}
+ sealed record Input(string Id,Source Source);
+ readonly string localId="file-picker-"+Guid.NewGuid().ToString("N");
+ readonly List<Input> inputs=[];
+ readonly Dictionary<Source,string> activeInputs=[];
+ bool disposed;
+ string? attachedTarget,attachedInput;
+ string DropId=>DropTargetId.Length>0?DropTargetId:localId;
+ string ActiveFileInput=>activeInputs[Source.File];
+ bool IsActive(Input input)=>activeInputs[input.Source]==input.Id;
+ static string Label(Source source)=>source switch{Source.Camera=>"拍照",Source.Album=>"相册",_=>"文件"};
+ protected override void OnInitialized(){base.OnInitialized();foreach(var source in Enum.GetValues<Source>())AddInput(source);}
+ void AddInput(Source source){var id="file-input-"+Guid.NewGuid().ToString("N");inputs.Add(new(id,source));activeInputs[source]=id;}
+ async Task OnSelectedAsync(string inputId,InputFileChangeEventArgs args)
+ {
+  var input=inputs.FirstOrDefault(i=>i.Id==inputId);
+  if(disposed||Disabled||input is null||!IsActive(input)||args.FileCount==0)return;
+  var files=args.GetMultipleFiles(args.FileCount);
+  // Keep the old InputFile mounted while the caller reads or retries this batch.
+  AddInput(input.Source);
+  try{await Selected.InvokeAsync(new(inputId,files));}
+  catch{Release(inputId);throw;}
+ }
+ public void Release(string inputId){if(disposed)return;if(inputs.RemoveAll(i=>i.Id==inputId&&!IsActive(i))>0)StateHasChanged();}
+ public void Clear(){if(disposed)return;inputs.Clear();activeInputs.Clear();foreach(var source in Enum.GetValues<Source>())AddInput(source);StateHasChanged();}
+ protected override async Task OnAfterRenderAsync(bool firstRender)
+ {
+  if(disposed)return;
+  try{
+   if(attachedTarget is not null&&attachedTarget!=DropId)await JS.InvokeVoidAsync("monoFileDrop.dispose",attachedTarget,attachedInput);
+   attachedTarget=DropId;attachedInput=ActiveFileInput;
+   await JS.InvokeVoidAsync("monoFileDrop.attach",attachedTarget,attachedInput);
+  }catch(JSDisconnectedException){}
+ }
+ public override void Dispose(){disposed=true;inputs.Clear();_ = DetachAsync();base.Dispose();}
+ async Task DetachAsync(){if(attachedTarget is null)return;try{await JS.InvokeVoidAsync("monoFileDrop.dispose",attachedTarget,attachedInput);}catch(JSDisconnectedException){}catch(JSException){}}
+}

@@ -1,0 +1,4 @@
+<span class="tag">@($"V{Document.Revision}") · @T[KnowledgeUi.Status(Document.Status,Document.IndexStatus,Document.ErrorCode)]</span>
+@if(Document.ProgressTotal>0&&KnowledgeUi.Processing(Document)){<small>@T.Format("已处理 {0} / {1} 页",Document.ProgressPage,Document.ProgressTotal)</small>}
+<small>@(Document.ActiveRevision is int revision?T.Format("当前检索使用 V{0}",revision):T["正文尚未进入检索"])</small>
+@code{[Parameter,EditorRequired]public KnowledgeDocument Document{get;set;}=default!;}

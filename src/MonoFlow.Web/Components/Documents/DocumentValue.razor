@@ -1,0 +1,2 @@
+@if(string.IsNullOrWhiteSpace(Value)){<span class="document-empty-value" aria-label='@T["未填写"]'>—</span>}else{<span class="document-value">@Value</span>}
+@code{[Parameter]public string? Value{get;set;}}

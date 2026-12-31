@@ -1,0 +1,1 @@
+{"name":"monoflow-browser-checks","private":true,"scripts":{"test":"node smoke.cjs && node product-details.cjs"},"devDependencies":{"playwright":"1.62.1","jsqr":"1.4.0"}}

@@ -1,0 +1,2 @@
+@if(!string.IsNullOrEmpty(Value)||ShowEmpty){<small class="muted">@T["明细分组"]：@(string.IsNullOrEmpty(Value)?T["未分组"]:Value)</small>}
+@code{[Parameter]public string? Value{get;set;}[Parameter]public bool ShowEmpty{get;set;}}

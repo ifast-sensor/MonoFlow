@@ -1,0 +1,28 @@
+<div class="automation-editor">
+ <label>@T["做什么"]<textarea rows="3" maxlength="8000" placeholder='@T["例如：每周一上午九点，整理本周需要交付的订单"]' @bind="Draft.Prompt" @bind:event="oninput" @bind:after="()=>Changed.InvokeAsync()" disabled="@Busy"></textarea></label>
+ <div class="actions"><button class="button" disabled="@(Busy||string.IsNullOrWhiteSpace(Draft.Prompt))" @onclick="Interpret">@T["让小易整理"]</button><span class="muted">@T["也可以直接填写下面的安排"]</span></div>
+ <label>@T["任务名称"]<input maxlength="80" @bind="Draft.Name" @bind:after="()=>Changed.InvokeAsync()" disabled="@Busy"/></label>
+ <h3>@T["什么时候执行"]</h3>
+ <div class="automation-fields">
+  <label>@T["重复"]<select @bind="Draft.Schedule.Frequency" @bind:after="()=>TimingChanged.InvokeAsync()" disabled="@Busy"><option value="daily">@T["每天"]</option><option value="weekdays">@T["周一至周五"]</option><option value="weekly">@T["每周"]</option><option value="monthly">@T["每月"]</option><option value="interval">@T["固定间隔"]</option><option value="once">@T["仅一次"]</option></select></label>
+  <label>@T[Draft.Schedule.Frequency=="once"?"执行日期":"开始日期"]<input type="date" @bind="Draft.Schedule.StartDate" @bind:after="()=>TimingChanged.InvokeAsync()" disabled="@Busy"/></label>
+  <label>@T["时间"]<input type="time" @bind="Draft.Schedule.Time" @bind:after="()=>TimingChanged.InvokeAsync()" disabled="@Busy"/></label>
+  <label>@T["时区"]<select @bind="Draft.Schedule.TimeZone" @bind:after="()=>TimingChanged.InvokeAsync()" disabled="@Busy"><option value="Asia/Shanghai">@T["北京时间 UTC+08"]</option><option value="UTC">UTC</option><option value="America/New_York">America/New_York</option><option value="Europe/London">Europe/London</option></select></label>
+ </div>
+ @if(Draft.Schedule.Frequency=="weekly"){<div class="automation-weekdays">@foreach(var day in Enumerable.Range(0,7)){var d=day;<label class="check"><input type="checkbox" checked="@Draft.Schedule.Weekdays.Contains(d)" @onchange="e=>SetDay(d,e)" disabled="@Busy"/>@T[Weekday(d)]</label>}</div>}
+ @if(Draft.Schedule.Frequency=="monthly"){<label>@T["每月几日"]<input type="number" min="1" max="31" @bind="Draft.Schedule.MonthDay" @bind:after="()=>TimingChanged.InvokeAsync()" disabled="@Busy"/></label><small class="muted">@T["没有该日期的月份会跳过"]</small>}
+ @if(Draft.Schedule.Frequency=="interval"){<div class="automation-fields"><label>@T["每隔"]<input type="number" min="1" max="525600" @bind="IntervalAmount" @bind:after="IntervalChanged" disabled="@Busy"/></label><label>@T["单位"]<select @bind="IntervalUnit" @bind:after="IntervalChanged" disabled="@Busy"><option value="1">@T["分钟"]</option><option value="60">@T["小时"]</option><option value="1440">@T["天"]</option></select></label></div>}
+ <div class="automation-next"><small>@T["接下来三次执行"]</small>@if(ScheduleError is string err){<span class="muted">@T[err]</span>}else{@foreach(var date in Next){<span>@TimeZoneInfo.ConvertTimeFromUtc(date,TimeZoneInfo.FindSystemTimeZoneById(Draft.Schedule.TimeZone)).ToString("yyyy-MM-dd HH:mm")</span>}@if(Next.Count==0){<span>@T["没有未来执行时间"]</span>}}</div>
+ <details><summary>@T["更多设置"]</summary><label>@T["处理方式"]<select @bind="Draft.ConfirmationMode" @bind:after="()=>Changed.InvokeAsync()" disabled="@Busy"><option value="manual">@T["变更前确认"]</option><option value="automatic">@T["按任务指令自动处理"]</option></select></label><label>@T["通知"]<select @bind="Draft.NotificationPolicy" @bind:after="()=>Changed.InvokeAsync()" disabled="@Busy"><option value="all">@T["每次执行通知"]</option><option value="attention">@T["仅需处理时通知"]</option></select></label><label class="check"><input type="checkbox" @bind="Draft.Enabled" @bind:after="()=>Changed.InvokeAsync()" disabled="@Busy"/>@T["保存后启用"]</label><label>@T["任务背景"]<textarea rows="2" maxlength="4000" @bind="Draft.ContextSnapshot" @bind:after="()=>Changed.InvokeAsync()" disabled="@Busy"></textarea></label></details>
+</div>
+@code{
+ [Parameter,EditorRequired]public AgentScheduledTaskDraft Draft{get;set;}=new();[Parameter]public bool Busy{get;set;}
+ [Parameter]public EventCallback Changed{get;set;}[Parameter]public EventCallback TimingChanged{get;set;}[Parameter]public EventCallback Interpret{get;set;}
+ Guid loaded;int IntervalAmount=1,IntervalUnit=60;
+ protected override void OnParametersSet(){if(loaded!=Draft.Id){loaded=Draft.Id;IntervalUnit=Draft.Schedule.IntervalMinutes%60==0?60:1;IntervalAmount=Draft.Schedule.IntervalMinutes/IntervalUnit;}}
+ IReadOnlyList<DateTime> Next=>AgentScheduleCalculator.Upcoming(Draft.Schedule);
+ string? ScheduleError{get{try{AgentScheduleCalculator.Validate(Draft.Schedule);return null;}catch(RuleViolation e){return e.Message;}}}
+ async Task IntervalChanged(){Draft.Schedule.IntervalMinutes=(int)Math.Clamp((long)IntervalAmount*IntervalUnit,1,525600);await TimingChanged.InvokeAsync();}
+ async Task SetDay(int day,ChangeEventArgs e){Draft.Schedule.Weekdays=(e.Value is true?Draft.Schedule.Weekdays.Append(day):Draft.Schedule.Weekdays.Where(d=>d!=day)).Distinct().Order().ToArray();await TimingChanged.InvokeAsync();}
+ static string Weekday(int day)=>new[]{"周日","周一","周二","周三","周四","周五","周六"}[day];
+}

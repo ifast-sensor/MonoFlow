@@ -1,0 +1,111 @@
+@page "/agent/models"
+@attribute [Authorize]
+@implements IDisposable
+@inject ModelEndpointService Service
+<WorkspacePageTitle/>
+<div class="heading"><div><h1>@T["Agent 设置"]</h1><p>@T["连接模型，验证能力，再启用到工作空间。"]</p></div>@if(allowed){<button class="button primary" disabled="@busy" @onclick="New">@T["＋ 新增端点"]</button>}</div>
+
+<InternalTabs Busy="busy">
+<Feedback Error="@(edit is null && deleting is null?error:null)" Success="@success" Busy="@(busy&&edit is null)"/>
+@if(allowed)
+{
+    var active = endpoints.SingleOrDefault(x => x.ActiveVersionId.HasValue);
+    <section class="panel model-current"><div class="panel-body"><h2>@T["当前启用"]</h2>@if(active is null){<p class="muted">@T["尚未启用模型。新增端点并完成能力测试后，即可启用。"]</p>}else{<p><strong>@active.ActiveName</strong> · @active.ActiveModel · @T.Format("配置版本 {0}",active.ActiveRevision)</p><p class="muted">@active.ActiveBaseUrl · @active.ActiveApiFormat @if(active.ActiveWebEnabled==true){<span> · @T["原生联网已启用"]</span>}</p><p class="muted">@T["上下文窗口"] @active.ActiveContextWindow?.ToString("N0") Token · @T["思考强度"] @T[EffortLabel(active.ActiveReasoningEffort)]</p>@if(active.ActiveVersionId != active.VersionId){<p class="muted">@T.Format("这项连接有新配置尚未启用，当前使用版本 {0}。",active.ActiveRevision)</p>}}</div></section>
+    @if(edit is not null)
+    {
+        <EditDrawer Title="@(edit.Version==0?"新增模型端点":"编辑模型端点")" Busy="busy" HasUnsavedChanges="()=>Fingerprint()!=baseline" Closed="CloseEditor" FormId="model-editor" SaveLabel="保存配置"><ChildContent><Feedback Error="@error"/>
+        <EditForm id="model-editor" Model="edit" OnSubmit="Save" FormName="model"><fieldset disabled="@busy" class="model-form">
+        <section class="model-module"><div class="module-heading"><h3>@T["连接服务"]</h3><span class="muted">@T["选择服务，填写连接信息。"]</span></div><div class="form-grid">
+            <label>@T["服务预设"]<select value="@preset" @onchange="ApplyPreset"><option value="bailian">@T["阿里云百炼"]</option><option value="openai">OpenAI</option><option value="deepseek">DeepSeek</option><option value="custom">@T["自定义"]</option></select></label>
+            <label>@T["端点名称"]<input @bind="edit.Name" maxlength="80" placeholder='@T["例如：业务助手"]' @bind:event="oninput"/></label>
+            <small class="muted wide">@T["自动填入接口、地址和联网工具；模型标识请填写账号可用型号。"]</small>
+            <label class="wide">@T["基础地址"]<input @bind="edit.BaseUrl" maxlength="500" placeholder="https://llm.example.com/v1" @bind:event="oninput"/></label>
+            <label class="wide">API Key<input type="password" @bind="edit.ApiKey" autocomplete="new-password" placeholder="@T[(edit.Version == 0 ? "请输入密钥" : "留空保留已保存的密钥")]" @bind:event="oninput"/><small class="muted">@T["密钥加密保存；更改基础地址时需重新填写。"]</small></label>
+        </div></section>
+        <section class="model-module"><div class="module-heading"><h3>@T["模型与能力"]</h3><span class="muted">@T["填写模型，选择允许使用的能力。"]</span></div><div class="form-grid">
+            <label class="wide">@T["模型标识"]<input @bind="edit.Model" maxlength="200" placeholder='@T["填写提供方的模型标识"]' @bind:event="oninput"/></label>
+            <label>@T["上下文窗口（Token）"]<select value="@(customContext?"custom":edit.ContextWindow.ToString())" @onchange="ContextChanged">
+                @foreach(var size in ContextPresets){<option value="@size">@ContextLabel(size)</option>}<option value="custom">@T["自定义"]</option>
+            </select>@if(customContext){<input type="number" aria-label='@T["自定义上下文窗口"]' @bind="edit.ContextWindow" @bind:event="oninput" min="1024" max="2000000" required/>}</label>
+            <label>@T["思考强度"]<InputSelect @bind-Value="edit.ReasoningEffort">@foreach(var effort in ModelApi.ReasoningEfforts(edit.ApiFormat)){<option value="@effort">@T[EffortLabel(effort)]</option>}</InputSelect></label>
+            <small class="muted wide">@T["上下文包含指令、工具和历史，并预留回答空间；接近上限时自动压缩。请勿超过模型容量。"]</small>
+            <small class="muted wide">@T["思考强度越高，通常耗时越长。支持的档位取决于模型，请测试后启用。"]</small>
+            <div class="model-capabilities wide">
+                <label class="capability"><InputCheckbox @bind-Value="edit.WebEnabled" disabled="@(edit.ApiFormat==ModelApi.Chat)"/><span><strong>@T["联网能力"]</strong><small>@T["模型自动决定"]</small></span></label>
+                <label class="capability"><InputCheckbox @bind-Value="edit.Tools"/><span><strong>@T["工具调用"]</strong><small>@T["使用业务工具"]</small></span></label>
+                <label class="capability"><InputCheckbox @bind-Value="edit.Images"/><span><strong>@T["图片理解"]</strong><small>@T["读取图片内容"]</small></span></label>
+            </div>
+        </div></section>
+        <details class="model-module model-advanced"><summary><strong>@T["高级接口设置"]</strong><span class="muted">@edit.ApiFormat · @T["接口协议与联网工具"]</span></summary><div class="form-grid">
+            <label>@T["接口协议"]<InputSelect @bind-Value="edit.ApiFormat" @bind-Value:after="ProtocolChanged"><option value="chat_completions">Chat Completions</option><option value="responses">Responses</option><option value="messages">Messages</option></InputSelect><small class="muted">@T["OpenAI / 百炼可选 Responses；DeepSeek 原生联网使用 Messages。"]</small></label>
+            @if(edit.ApiFormat!=ModelApi.Chat)
+            {
+                <label class="wide">@T["原生联网工具配置（JSON）"]<textarea @bind="edit.WebToolsJson" rows="3" maxlength="8192" @bind:event="oninput"></textarea><small class="muted">@T["工具类型、名称及参数须符合服务方接口；留空使用该协议的默认搜索工具。"]</small></label>
+                <div class="actions wide"><button class="button" type="button" @onclick="()=>edit.WebToolsJson=ModelApi.DefaultWebTools(edit.ApiFormat)">@T["恢复协议默认工具"]</button>@if(edit.ApiFormat==ModelApi.Responses){<button class="button" type="button" @onclick="()=>edit.WebToolsJson=ModelApi.BailianWebTools">@T["使用百炼搜索与网页抓取"]</button>}</div>
+            }
+        </div></details>
+        <div class="model-save"><p class="muted">@T["保存为新修订，当前版本继续运行；测试通过后可切换。"]</p></div>
+        </fieldset></EditForm></ChildContent></EditDrawer>
+    }
+    @if(deleting is not null)
+    {
+        <DeleteConfirmation Title="删除模型端点" Subject="@($"{deleting.Name} / {deleting.Model}")"
+            Description="将清除该端点所有版本的 API Key，保留历史会话和用量记录。此操作无法撤销。"
+            Busy="busy" Error="@error" Confirmed="Delete" Cancelled="()=>{deleting=null;error=null;}"/>
+    }
+    @if(pending is not null)
+    {
+        <section class="panel"><div class="panel-body"><h2>@T[(deactivating ? "停用模型" : "确认切换模型")]</h2><p>@(deactivating ? T.Format("停用 {0} 后，小易将暂时无法提供智能回复。",pending.ActiveName) : T.Format("启用 {0} / {1} 的配置版本 {2}，替换当前模型。",pending.Name,pending.Model,pending.Revision))</p><div class="actions"><button class="button primary" disabled="@busy" @onclick="Confirm">@T[(deactivating ? "确认停用" : "确认启用")]</button><button class="button" disabled="@busy" @onclick="()=>pending=null">@T["取消"]</button></div></div></section>
+    }
+    <section class="panel"><div class="panel-head"><h2>@T["已配置端点"]</h2><button class="button" disabled="@busy" @onclick="Refresh">@T["刷新"]</button></div>
+    @if(endpoints.Count == 0){<EmptyState Title="还没有模型端点"/>}
+    else{<div class="table-wrap"><table><thead><tr><th>@T["端点 / 模型"]</th><th>@T["声明能力"]</th><th>@T["当前修订测试"]</th><th>@T["操作"]</th></tr></thead><tbody>
+    @foreach(var item in endpoints)
+    {
+        <tr><td class="text-cell"><strong>@item.Name</strong><small>@item.Model · @T.Format("配置版本 {0}",item.Revision)</small><small>@T[(item.HasKey ? "密钥已配置" : "未配置密钥")] · @(item.ActiveVersionId == item.VersionId ? T["已启用"] : item.ActiveVersionId.HasValue ? T.Format("正在使用配置版本 {0}",item.ActiveRevision) : T["未启用"])</small></td>
+        <td>@T["文本"]@(item.Tools ? " · "+T["工具调用"] : "")@(item.Images ? " · "+T["图片理解"] : "")@(item.WebEnabled ? " · "+T["原生联网"] : "")<small>@item.ApiFormat · @item.ContextWindow.ToString("N0") Token · @T[EffortLabel(item.ReasoningEffort)]</small></td>
+        <td class="nowrap">@if(testing == item.Id){<span role="status">@T["正在测试…"]</span><button class="button" @onclick="CancelTest">@T["取消测试"]</button>}else if(item.LastTest is { } test){<span class="tag @(test.Passed ? "green" : "amber")">@T[test.Summary]</span><small>@T["文本"] @T[Result(test.TextPassed)] · @T["工具调用"] @T[Result(test.ToolsPassed,item.Tools)] · @T["图片理解"] @T[Result(test.ImagesPassed,item.Images)]</small>@if(item.WebEnabled){<small>@T["联网搜索"] @T[Result(test.WebSearchPassed)] · @T["网页读取"] @T[Result(test.WebReadPassed,ModelApi.HasWebRead(item.ApiFormat,item.WebToolsJson))]</small>}<small>@test.TestedAt.ToLocalTime().ToString("MM-dd HH:mm:ss") · @test.DurationMs ms</small>}else{<span class="muted">@T["尚未测试"]</span>}</td>
+        <td><div class="actions"><button class="button" disabled="@busy" @onclick="()=>Edit(item)">@T["编辑"]</button><button class="button" disabled="@busy" @onclick="()=>Test(item)">@T["测试能力"]</button><button class="button" disabled="@(busy || item.LastTest?.Passed != true || item.ActiveVersionId == item.VersionId)" @onclick="()=>Prepare(item,false)">@T["启用模型"]</button>@if(item.ActiveVersionId.HasValue){<button class="button" disabled="@busy" @onclick="()=>Prepare(item,true)">@T["停用模型"]</button>}else{<button class="button danger" disabled="@busy" @onclick="()=>{pending=null;deleting=item;error=success=null;}">@T["删除"]</button>}</div></td></tr>
+    }
+    </tbody></table></div>}
+    <div class="panel-body muted">@T["测试使用示例文本、工具、图片和公开网页，不发送业务资料。联网测试会实际搜索、读取网页，可能产生费用。"]</div></section>
+}
+</InternalTabs>
+@code {
+    IReadOnlyList<ModelEndpoint> endpoints = []; ModelEndpointEdit? edit; ModelEndpoint? pending, deleting; Guid? expectedActive, testing;
+    static readonly int[] ContextPresets=[32000,64000,128000,200000,256000,400000,1000000];
+    bool customContext;
+    static string ContextLabel(int size)=>size>=1000000?$"{size/1000000}M":$"{size/1000}K";
+    static string EffortLabel(string? effort)=>effort switch{"none"=>"关闭思考","minimal"=>"极低","low"=>"低","medium"=>"中","high"=>"高","xhigh"=>"很高","max"=>"最高",_=>"跟随模型默认"};
+    void ContextChanged(ChangeEventArgs args){if(edit is null)return;customContext=args.Value?.ToString()=="custom";if(!customContext&&int.TryParse(args.Value?.ToString(),out var size)&&ContextPresets.Contains(size))edit.ContextWindow=size;}
+    bool allowed,busy,deactivating,disposed; string baseline="";string Fingerprint()=>System.Text.Json.JsonSerializer.Serialize(edit);void CloseEditor(){if(edit is not null)edit.ApiKey="";edit=null;baseline="";}string preset="custom"; string? error,success; CancellationTokenSource? cancellation;
+    protected override Task OnInitializedAsync() => Refresh();
+    async Task Load(){endpoints = await Service.ListAsync();allowed=true;}
+    async Task Refresh(){error=success=null;pending=null;try{await Load();}catch(RuleViolation ex){endpoints=[];allowed=false;error=ex.Message;}}
+    void ApplyPreset(ChangeEventArgs args)
+    {
+        if(edit is null)return;preset=args.Value?.ToString()??"custom";if(preset=="custom")return;
+        var address=preset switch{"openai"=>"https://api.openai.com/v1","bailian"=>"https://dashscope.aliyuncs.com/compatible-mode/v1",_=>"https://api.deepseek.com/anthropic/v1"};
+        if(edit.BaseUrl!=address)edit.ApiKey="";
+        edit.BaseUrl=address;edit.ApiFormat=preset=="deepseek"?ModelApi.Messages:ModelApi.Responses;
+        edit.WebToolsJson=preset=="bailian"?ModelApi.BailianWebTools:ModelApi.DefaultWebTools(edit.ApiFormat);edit.WebEnabled=true;edit.ReasoningEffort="";
+    }
+    void ProtocolChanged(){if(edit is null)return;if(!ModelApi.ReasoningEfforts(edit.ApiFormat).Contains(edit.ReasoningEffort))edit.ReasoningEffort="";edit.WebToolsJson=edit.ApiFormat==ModelApi.Chat?"":ModelApi.DefaultWebTools(edit.ApiFormat);if(edit.ApiFormat==ModelApi.Chat)edit.WebEnabled=false;}
+    void New(){preset="custom";customContext=false;edit=new();pending=null;error=success=null;baseline=Fingerprint();}
+    void Edit(ModelEndpoint e){preset="custom";customContext=!ContextPresets.Contains(e.ContextWindow);edit=new(){Id=e.Id,Version=e.Version,Name=e.Name,BaseUrl=e.BaseUrl,Model=e.Model,ContextWindow=e.ContextWindow,ReasoningEffort=e.ReasoningEffort,Tools=e.Tools,Images=e.Images,ApiFormat=e.ApiFormat,WebEnabled=e.WebEnabled,WebToolsJson=e.WebToolsJson};pending=null;error=success=null;baseline=Fingerprint();}
+    async Task Save(){if(busy||edit is null)return;busy=true;error=success=null;try{await Service.SaveAsync(edit);edit.ApiKey="";edit=null;await Load();success="配置已保存。请测试当前修订，再启用。";}catch(RuleViolation ex){error=ex.Message;}finally{if(edit is not null)edit.ApiKey="";busy=false;}}
+    async Task Test(ModelEndpoint e){if(busy)return;busy=true;testing=e.Id;pending=null;error=success=null;cancellation=new();try{var result=await Service.TestAsync(e.Id,e.Version,cancellation.Token);if(!disposed){await Load();if(result.Passed)success=result.Summary;else error=result.Summary;}}catch(RuleViolation ex){if(!disposed)error=ex.Message;}finally{cancellation.Dispose();cancellation=null;testing=null;busy=false;}}
+    void CancelTest()=>cancellation?.Cancel();
+    async Task Delete()
+    {
+        if(busy||deleting is null)return;
+        busy=true;error=success=null;
+        try{await Service.DeleteAsync(deleting.Id,deleting.Version);deleting=null;await Load();success="模型端点已删除。";}
+        catch(RuleViolation ex){error=ex.Message;}
+        finally{busy=false;}
+    }
+    void Prepare(ModelEndpoint e,bool stop){pending=e;deactivating=stop;expectedActive=endpoints.SingleOrDefault(x=>x.ActiveVersionId.HasValue)?.ActiveVersionId;error=success=null;}
+    async Task Confirm(){if(busy||pending is null)return;busy=true;error=success=null;try{if(deactivating)await Service.DeactivateAsync(pending.Id,pending.Version);else await Service.ActivateAsync(pending.Id,pending.Version,expectedActive);success=deactivating?"模型已停用":"启用模型已切换";pending=null;await Load();}catch(RuleViolation ex){error=ex.Message;pending=null;}finally{busy=false;}}
+    static string Result(bool? value,bool declared=true)=>value.HasValue?(value.Value?"通过":"未通过"):declared?"尚未测试":"未声明";
+    public override void Dispose(){base.Dispose();disposed=true;cancellation?.Cancel();if(edit is not null)edit.ApiKey="";}
+}

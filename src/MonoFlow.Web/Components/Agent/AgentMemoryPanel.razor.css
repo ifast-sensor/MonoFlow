@@ -1,0 +1,9 @@
+.memory-panel{margin-block:12px;overflow-wrap:anywhere}
+.memory-search{margin-block:16px 8px;display:flex;flex-wrap:wrap;gap:8px}
+.memory-search input{min-width:0;flex:1 1 180px}
+.memory-editor{display:grid;gap:12px;margin-block:12px}
+.memory-row,.memory-clear{border-top:1px solid var(--line);padding-block:12px;line-height:1.65}
+.memory-row:first-child{border-top:0}
+.memory-row .actions{margin-top:6px;flex-wrap:wrap}
+.memory-row .button{min-height:32px;padding:5px 10px}
+.memory-clear summary{cursor:pointer;margin-bottom:10px}

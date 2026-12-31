@@ -1,0 +1,4 @@
+.template-defaults{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:180px}
+.template-defaults .button{font-size:11px;padding:6px 9px;white-space:nowrap}
+.template-defaults .tag{white-space:nowrap}
+.default-notice{margin:12px 22px;color:var(--muted);font-size:12px}

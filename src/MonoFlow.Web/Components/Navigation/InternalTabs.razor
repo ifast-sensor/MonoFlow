@@ -1,0 +1,31 @@
+@inject NavigationManager Navigation
+@if(group is { Items.Count: > 1 })
+{
+    <InternalTabBar Items="group.Items" Selected="@group.SelectedPath" Label="@group.Label" Kind="@DocumentTypeUi.KindFromPath(Navigation.ToBaseRelativePath(Navigation.Uri))" Busy="Busy" SelectedChanged="Select"/>
+    @foreach(var tab in group.Items)
+    {
+        var selected = tab.Path == group.SelectedPath;
+        <div @key="tab.Path" id="@tab.PanelId" role="tabpanel" aria-labelledby="@tab.Id" hidden="@(!selected)" tabindex="0" class="internal-tab-panel">
+            @if(selected){@ChildContent}
+        </div>
+    }
+}
+else
+{
+    @ChildContent
+}
+@code {
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+    [Parameter] public bool Busy { get; set; }
+    [Parameter] public bool Enabled { get; set; } = true;
+    [CascadingParameter(Name = "WorkspaceActor")] public Actor? Actor { get; set; }
+    InternalTabGroup? group;
+    protected override void OnParametersSet()
+    {
+        group = Enabled ? InternalTabRoutes.Match(Navigation.ToBaseRelativePath(Navigation.Uri), Actor, true) : null;
+    }
+    void Select(string path)
+    {
+        if(!Busy && path != group?.SelectedPath) Navigation.NavigateTo("/" + path);
+    }
+}

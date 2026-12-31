@@ -1,0 +1,7 @@
+.proposal-result{border:1px solid var(--line);border-radius:10px;padding:10px 14px;margin:12px 0}
+summary{display:flex;align-items:baseline;flex-wrap:wrap;gap:10px;cursor:pointer;color:var(--ui-ink,#49616d)}
+summary small{margin-left:auto;color:var(--muted)}
+.actions{margin-top:8px}
+.proposal-result[class*="doc-kind-"]{border-color:var(--doc-line);border-left:3px solid var(--doc-ink)}
+.proposal-result[class*="doc-kind-"] summary{color:var(--doc-ink)}
+.proposal-result[class*="doc-kind-"] .text-link{color:var(--doc-ink)}

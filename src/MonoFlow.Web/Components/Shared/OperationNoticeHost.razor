@@ -1,0 +1,8 @@
+@inject OperationNotices Notices
+@if(Notices.Current is { } notice){<div class="operation-toast @notice.Kind" role="@(notice.Kind=="error"?"alert":"status")"><span>@T.Format(notice.Message,notice.Values)</span><button type="button" aria-label='@T["关闭提示"]' @onclick="Notices.Clear">×</button></div>}
+@code{
+ CancellationTokenSource? dismiss;
+ protected override void OnInitialized(){base.OnInitialized();Notices.Changed+=Changed;}
+ void Changed(){dismiss?.Cancel();dismiss?.Dispose();dismiss=new();var token=dismiss.Token;_=InvokeAsync(async()=>{StateHasChanged();if(Notices.Current?.Kind=="success")try{await Task.Delay(7000,token);Notices.Clear();}catch(OperationCanceledException){}});}
+ public override void Dispose(){Notices.Changed-=Changed;dismiss?.Cancel();dismiss?.Dispose();base.Dispose();}
+}

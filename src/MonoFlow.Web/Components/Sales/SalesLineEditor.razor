@@ -1,0 +1,56 @@
+<div class="panel-body sales-price-basis">
+ <label>@T["价格口径"]<InputSelect @bind-Value="PriceBasis" @bind-Value:after="BasisChanged"><option value="inclusive">@T["含税报价"]</option><option value="exclusive">@T["未税报价"]</option></InputSelect></label>
+ <small class="muted">@T["切换口径不改变成交金额；单价为折扣前价格。"]</small><Feedback Error="@priceError"/>
+</div>
+<div class="table-wrap document-line-editor sales-line-editor" @onchange="()=>Changed.InvokeAsync()">
+ <table class="quote-inputs">
+  <thead><tr><th>@T["产品 / SKU"]</th><th>@T["数量"]</th><th>@T["含税单价"]</th><th>@T["折扣减免 %"]</th><th>@T["税率 %"]</th><th>@T["交期（选填）"]</th><th></th></tr></thead>
+  @foreach(var line in Lines)
+  {
+   <tbody @key="line.Id">
+    <tr class="document-line-row">
+     <td class="text-cell primary-text-cell document-line-product">
+      <div class="sales-line-name"><strong>@LineName(line.Id)</strong><small>@T[ProductKinds.Label(line.Kind)] · @LineHint(line.Id)</small></div>
+      <SalesLineSpecification Line="line" SavedJson="@(Document?.Lines.SingleOrDefault(l=>l.Id==line.Id)?.SpecificationJson)" Changed="()=>Changed.InvokeAsync()"/>
+     </td>
+     <td data-label='@T["数量"]'><InputNumber aria-label='@T["数量"]' min="@QuantityRules.Step(line.Unit)" step="@QuantityRules.Step(line.Unit)" @bind-Value="line.Quantity"/><button class="text-button" type="button" @onclick="()=>ApplyTier.InvokeAsync(line)">@T["应用标准价"]</button></td>
+     <td data-label='@T["含税单价"]'>
+      @if(PriceBasis==PricingCalculator.Exclusive){<strong class="nowrap">@T.Price(line.PriceFor(PricingCalculator.Inclusive))</strong><small>@T["未税单价（录入）"]</small>}
+      <InputNumber aria-label='@T[PriceBasis==PricingCalculator.Inclusive?"含税单价":"未税单价"]' min="0" step="0.000001" TValue="decimal?" @key="PriceBasis" Value="@line.PriceFor(PriceBasis)" ValueChanged="@((decimal? value)=>ChangePrice(line,value))" ValueExpression="@(PriceBasis==PricingCalculator.Inclusive ? () => line.GrossUnitPrice : () => line.ExclusiveUnitPrice)" disabled="@(!CanOverride)"/>
+      @if(PriceBasis==PricingCalculator.Inclusive){<small>@T["未税单价"] @T.Price(line.PriceFor(PricingCalculator.Exclusive))</small>}
+     </td>
+     <td data-label='@T["折扣减免 %"]'><InputNumber aria-label='@T["折扣减免"]' min="0" max="100" step="0.01" @bind-Value="line.DiscountPercent" disabled="@(!CanOverride)"/></td>
+     <td data-label='@T["税率 %"]'><InputNumber aria-label='@T["税率"]' min="0" max="100" step="0.01" TValue="decimal?" placeholder="必填" @bind-Value:get="line.TaxRate" @bind-Value:set="value=>ChangeRate(line,value)"/></td>
+     <td data-label='@T["交期（选填）"]'><DateInput aria-label='@T["行交期"]' @bind-Value="line.DeliveryDate"/></td>
+     <td class="sales-line-remove"><button class="text-button" type="button" @onclick="()=>Remove(line)">@T["移除"]</button></td>
+    </tr>
+    <tr class="sales-line-extra"><td colspan="7">
+     <details open="@(line.Kind==ProductKinds.Service)">
+      <summary>@T["说明与分组"]@if(!string.IsNullOrWhiteSpace(line.Description)||!string.IsNullOrWhiteSpace(line.GroupName)){<span class="muted" title="@line.Description">@line.Description @if(!string.IsNullOrWhiteSpace(line.GroupName)){<span> · @line.GroupName</span>}</span>}</summary>
+      <div class="sales-line-notes">
+       <label>@T[line.Kind==ProductKinds.Service?"服务范围与交付说明":"明细说明"]<InputTextArea rows="2" maxlength="2000" @bind-Value="line.Description"/></label>
+       <label>@T["明细分组（选填）"]<InputText aria-label='@T["明细分组（选填）"]' maxlength="80" @bind-Value="line.GroupName"/></label>
+      </div>
+     </details>
+    </td></tr>
+   </tbody>
+  }
+ </table>
+</div>
+@code {
+ [Parameter] public string PriceBasis{get;set;}=PricingCalculator.Exclusive;
+ [Parameter] public EventCallback<string> PriceBasisChanged{get;set;}
+ string? priceError;
+ // Display conversion is not a form field. Bind validation to a typed price property and recreate it when the basis changes.
+ async Task BasisChanged(){await PriceBasisChanged.InvokeAsync(PriceBasis);await Changed.InvokeAsync();}
+ void ChangePrice(QuoteLineInput line,decimal? value){try{line.SetPrice(PriceBasis,value);priceError=null;}catch(RuleViolation ex){priceError=ex.Message;}}
+ void ChangeRate(QuoteLineInput line,decimal? value){try{line.SetTaxRate(PriceBasis,value);priceError=null;}catch(RuleViolation ex){priceError=ex.Message;}}
+ [Parameter,EditorRequired] public List<QuoteLineInput> Lines {get;set;}=[];
+ [Parameter] public SalesDocument? Document {get;set;}
+ [Parameter] public bool CanOverride {get;set;}
+ [Parameter,EditorRequired] public Func<Guid,string> LineName {get;set;}=null!;
+ [Parameter,EditorRequired] public Func<Guid,string> LineHint {get;set;}=null!;
+ [Parameter] public EventCallback<QuoteLineInput> ApplyTier {get;set;}
+ [Parameter] public EventCallback Changed {get;set;}
+ async Task Remove(QuoteLineInput line){Lines.Remove(line);await Changed.InvokeAsync();}
+}

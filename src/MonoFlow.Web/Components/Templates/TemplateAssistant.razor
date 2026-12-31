@@ -1,0 +1,249 @@
+@implements IDisposable
+@inject AgentService Agent
+@inject AgentRunService Runs
+@inject CircuitUser CurrentUser
+@inject TemplateConversationService Conversations
+@inject IJSRuntime JS
+@inject ConversationOutbox Outbox
+@inject ILogger<TemplateAssistant> Logger
+<div class="assistant">
+ <div class="assistant-toolbar"><span class="muted">@T["模板协助"]</span><details class="assistant-menu" @key="menuVersion"><summary>@T["更多"]</summary><div class="assistant-menu-items"><button class="button" disabled="@Blocked" @onclick="NewConversation">@T["开始新会话"]</button>@if(current is not null){<button class="button" disabled="@Blocked" @onclick="ArchiveOrRestore">@T[Archived?"恢复会话":"归档当前会话"]</button>}@if(Reanalyze.HasDelegate){<button class="button assistant-reanalyze" disabled="@Blocked" @onclick="RequestReanalysis">@T["重新识别原件"]</button>}</div></details></div>
+ @if(Archived){<p class="muted">@T["此会话已归档，可在“更多”中恢复后继续；已保存的模板配置不受影响。"]</p>}
+ @if(conversations.Count>1)
+ {
+  <details class="assistant-sessions"><summary>@T["历史协助记录"]</summary><select aria-label="@T["模板校对小易会话"]" value="@current" disabled="@Blocked" @onchange="Switch">@foreach(var conversation in conversations){<option value="@conversation.Id">@conversation.Title · @conversation.LastActivityAt.ToLocalTime().ToString("MM-dd HH:mm") @(conversation.Archived?T["已归档"]:"")</option>}</select></details>
+ }
+ @if(DraftDirty){<p class="muted">@T["发送消息或快捷请求前会自动保存校对草稿，小易将使用最新内容。"]</p>}
+ <div class="assistant-log" @ref="log">
+  @if(loading){<p class="muted assistant-status" role="status"><BusySpinner/>@T["正在读取会话…"]</p>}
+  else if(current is null){<p class="muted">@T["直接描述你想调整的地方，小易会围绕这份模板持续协助。"]</p>}
+  else if(view is null||view.Turns.Count==0){<p class="muted">@T["可以询问某处的用途，或描述需要修改的字段。建议应用到草稿后再保存。"]</p>}
+  else
+  {
+   @foreach(var turn in view.Turns)
+   {
+    @if(turn.Input.Length>0){<div class="assistant-msg user"><strong>@T["我"] · @turn.CreatedAt.ToLocalTime().ToString("HH:mm")</strong><p>@turn.Input</p><ConversationAttachmentList Files="turn.Attachments"/></div>}
+    @if(turn.InvokeAgent){<div class="assistant-msg bot"><strong>@T["小易"] <AgentProcessingDuration Turns="@(new[]{turn})" Events="@TurnEvents(turn.Id)"/></strong><AgentTurnProgress Turns="@(new[]{turn})" Events="@TurnEvents(turn.Id)" Running="@(turn.State=="running")" Failed="@(turn.State=="failed")" Streaming="@(turn.State=="running"&&LiveText.Length>0)" PendingConfirmation="@view.Proposals.Any(p=>p.TurnId==turn.Id&&p.State=="pending"&&p.ApprovalReady)"/>@if(!turn.ContentRestricted&&turn.State=="running"&&Runs.Status(current.Value)?.TurnId==turn.Id&&LiveText.Length>0){<div class="agent-answer agent-answer-live">@LiveText</div>}</div>}
+    @if(turn.State=="failed"){<p class="error" role="alert">@(turn.Error.Length>0?turn.Error:T["本轮处理失败。"])</p>}
+    @if(turn.Answer.Length>0)
+    {
+     <div class="assistant-msg bot"><strong>@T["小易"]</strong><div class="assistant-answer">@((MarkupString)AgentAnswerMarkdown.Render(turn.Answer))</div>
+     </div>
+    }
+    @foreach(var action in view.Proposals.Where(p=>p.TurnId==turn.Id)){<AgentProposalCard Proposal="action" Busy="@(Running||managing)" Confirmed="()=>Confirm(action)" Cancelled="()=>Cancel(action)"/>}
+    @foreach(var proposal in patches.Where(p=>p.TurnId==turn.Id&&p.Id!=LatestPatch?.Id)){@PatchCard(proposal)}
+   }
+   @if(patches.Any(p=>!view.Turns.Any(t=>t.Id==p.TurnId)))
+   {
+    <details class="assistant-patch-history"><summary>@T["本会话更早的补丁"]</summary>@foreach(var proposal in patches.Where(p=>!view.Turns.Any(t=>t.Id==p.TurnId)&&p.Id!=LatestPatch?.Id)){@PatchCard(proposal)}</details>
+   }
+  }
+  @foreach(var pending in PendingMessages){<div class="assistant-msg user"><strong>@T["我"] · @pending.CreatedAt.ToLocalTime().ToString("HH:mm") · @T[pending.Accepted?"已发送":pending.Sending?"发送中…":"未确认发送"]</strong><p>@pending.Submission.Text</p>@if(pending.Submission.Files.Count>0){<small>@string.Join("、",pending.Submission.Files.Select(f=>f.Name))</small>}@if(!pending.Accepted&&!pending.Sending){<p class="error">@T[pending.Error??"消息提交失败，请重试。"]</p><button class="button" @onclick="()=>RetrySend(pending)">@T["重试发送"]</button>}</div>}
+  @if(Orphan){<p class="muted assistant-status" role="status"><BusySpinner/>@T["正在核对本轮状态…"]<button class="button" @onclick="Refresh">@T["刷新状态"]</button></p>}
+  @if(error is not null){<p class="error" role="alert">@error</p>}
+ </div>
+ @if(LatestPatch is {} latest){<div class="assistant-pending" role="status">@PatchCard(latest)</div>}
+ <div class="assistant-presets">
+  <button class="button primary" disabled="@ReadOnly" title="@T["检查字段绑定、循环行和旧样张内容，提出修改建议。"]" @onclick="()=>Send(T[OrganizeRequest],includeSelection:false)">@T["检查并建议"]</button>
+  @if(SelectedLocation is not null){<button class="button" disabled="@ReadOnly" @onclick='()=>Send(T["这处内容适合如何处理？请说明理由。"])'>@T["解释选中位置"]</button>}
+ </div>
+ <div class="assistant-compose">
+  @if(SelectedLocation is not null){<button class="assistant-context" type="button" title="@T["把当前选中的位置带进问题"]" @onclick="AddContext">@SelectedLocation</button>}
+  <ConversationComposer @ref="composer" ConversationId="@(current??Guid.Empty)" @bind-Text="input" ConfirmationMode="@(view?.Conversation.ConfirmationMode??"manual")" ConfirmationModeChanged="ChangeConfirmationMode" Processing="ReadOnly" Running="Running" AgentReady="true" CanStop="@(current is {} id&&Runs.CanStop(id,viewerId))" CanAppend="@(current is {} appendId&&Runs.CanAppend(appendId,viewerId))" RunningExecutor="@(current is {} runId?Runs.Executor(runId):viewerId)" ViewerId="viewerId" Submitted="Submit" Stopped="Stop"/>
+ </div>
+</div>
+@code{
+ [Parameter,EditorRequired]public Guid TemplateId{get;set;}
+ [Parameter,EditorRequired]public TemplateStructure Structure{get;set;}=null!;
+ [Parameter]public Guid RevisionId{get;set;}
+ [Parameter]public long Version{get;set;}
+ [Parameter]public string? SelectedKey{get;set;}
+ [Parameter]public bool Disabled{get;set;}
+ [Parameter,EditorRequired]public TemplateMapping Mapping{get;set;}=null!;
+ [Parameter]public string Kind{get;set;}="quotation";
+ [Parameter]public bool DraftDirty{get;set;}
+ [Parameter]public Func<Task<bool>>? SaveDraft{get;set;}
+ [Parameter]public EventCallback<TemplatePatch> Applied{get;set;}
+ [Parameter]public EventCallback<bool> BusyChanged{get;set;}
+ [Parameter]public EventCallback Saved{get;set;}
+ [Parameter]public EventCallback Reanalyze{get;set;}
+ const string OrganizeRequest="请检查整个模板的字段绑定与明细结构，包括各个明细区域是否需要独立循环。结合标题、列结构和内容判断分组、循环行、小计及旧样张行，已有校对结果也可修正。保留固定内容，补齐明确绑定，仅清除确认不再使用的旧样张内容，不确定的保持待判断。请提交修改补丁并说明理由，供我核对后应用。";
+ IReadOnlyList<AgentConversation> conversations=[];AgentConversationView? view;IReadOnlyList<TemplatePatchProposal> patches=[];Guid? current;Guid loadedTemplate;
+ readonly Dictionary<Guid,TemplatePatch> parsed=[];string input="";bool loading,disposed,reported,managing,refreshing;int menuVersion;string? error;ElementReference log;
+ ConversationComposer? composer;Guid viewerId;readonly CancellationTokenSource lifetime=new();readonly Dictionary<(Guid,int),AgentProgressEvent> liveEvents=[];long renderedAt;
+ string LiveText=>current is {} id?Runs.Status(id)?.Text??"":"";
+ IReadOnlyList<AgentProgressEvent> TurnEvents(Guid turn)=>(view?.Events??[]).Concat(liveEvents.Values).Where(e=>e.TurnId==turn).GroupBy(e=>e.Sequence).Select(g=>g.Last()).OrderBy(e=>e.Sequence).ToArray();
+ IReadOnlyList<ConversationOutbox.Message> PendingMessages=>current is {} id?Outbox.For(id,viewerId):[];
+
+ // 运行归共享后台服务所有；离开模板页不取消，重新打开可恢复进度与待发送消息。
+ bool Running=>current is {} id&&(Runs.IsRunning(id)||view?.Turns.Any(t=>t.State=="running")==true);
+ bool Orphan=>current is {} id&&!Runs.IsRunning(id)&&view?.Turns.Any(t=>t.State=="running")==true;
+ bool Blocked=>Running||Disabled||DraftDirty||loading||managing;
+ bool Archived=>view?.Conversation.Archived==true;
+ bool ReadOnly=>Disabled||loading||managing||Archived||(DraftDirty&&SaveDraft is null);
+ TemplatePatchProposal? LatestPatch=>patches.LastOrDefault() is {AppliedAt:null} last&&PatchOf(last) is {} patch&&patch.RevisionId==RevisionId&&patch.Version==Version?last:null;
+ string? SelectedLocation=>Structure.Nodes.FirstOrDefault(n=>n.Key==SelectedKey)?.Location;
+ protected override void OnInitialized(){base.OnInitialized();Runs.Progress+=RunProgress;Outbox.Changed+=OutboxChanged;}
+ async void OutboxChanged(){try{if(!disposed)await InvokeAsync(()=>{if(!disposed)StateHasChanged();});}catch(ObjectDisposedException){}}
+ async void RunProgress(Guid conversation,AgentProgressEvent progress)
+ {
+  if(disposed||conversation!=current)return;
+  try{await InvokeAsync(async()=>{
+   if(disposed||conversation!=current)return;
+   var reload=view?.Turns.Any(t=>t.Id==progress.TurnId)!=true||progress.Kind is "started" or "proposal" or "completed" or "failed";
+   if(reload)await LoadCurrent();
+   if(view?.Turns.Any(t=>t.Id==progress.TurnId&&!t.ContentRestricted)!=true)return;
+   if(progress.Kind!="text_delta")liveEvents[(progress.TurnId,progress.Sequence)]=progress;
+   if(progress.Kind is "completed" or "failed")await Saved.InvokeAsync();
+   await Report();
+   if(!reload&&(progress.Kind is "text_delta" or "reasoning")&&Environment.TickCount64-renderedAt<150)return;
+   renderedAt=Environment.TickCount64;StateHasChanged();
+  });}catch(Exception ex)when(ex is not OutOfMemoryException){Logger.LogDebug(ex,"Template assistant progress refresh deferred");}
+ }
+ // 复用带版本的轻量刷新；补齐断线期间丢失的事件，不在每个流式分片重读整个会话。
+ async Task Poll()
+ {
+  try{using var timer=new PeriodicTimer(TimeSpan.FromSeconds(3));while(await timer.WaitForNextTickAsync(lifetime.Token)){
+   if(disposed)break;
+   try{await InvokeAsync(async()=>{if(disposed||loading||current is null)return;var before=view;var wasRunning=reported;await LoadCurrent(refresh:true);if(!ReferenceEquals(before,view)||wasRunning!=Running)StateHasChanged();});}
+   catch(Exception ex)when(ex is not OutOfMemoryException){Logger.LogDebug(ex,"Template assistant refresh deferred");}
+  }}catch(OperationCanceledException){}
+ }
+ protected override async Task OnParametersSetAsync()
+ {
+  if(loadedTemplate!=TemplateId){loadedTemplate=TemplateId;current=null;conversations=[];view=null;patches=[];parsed.Clear();liveEvents.Clear();}
+  if(current is null&&conversations.Count==0)await LoadList();
+  await Report();
+ }
+ async Task Report(){if(reported==Running)return;reported=Running;await BusyChanged.InvokeAsync(Running);}
+ // 重新挂载时必须重报：上一轮的残留 true 会把整页的保存、完成、试打一直锁住。
+ protected override async Task OnAfterRenderAsync(bool firstRender)
+ {
+  if(!firstRender||disposed)return;
+  reported=Running;await BusyChanged.InvokeAsync(Running);_=Poll();
+ }
+ async Task LoadList()
+ {
+  try
+  {
+   loading=true;error=null;conversations=await Conversations.ListAsync(TemplateId,includeArchived:true);
+   if(current is null||conversations.All(c=>c.Id!=current))current=conversations.FirstOrDefault()?.Id;
+   await LoadCurrent();
+  }
+  catch(RuleViolation ex){error=ex.Message;}
+  finally{loading=false;}
+ }
+ async Task LoadCurrent(bool refresh=false)
+ {
+  if(refreshing)return;
+  if(current is not Guid id){view=null;patches=[];await Report();return;}
+  refreshing=true;
+  try
+  {
+   var next=refresh?await Agent.RefreshAsync(id,Orphan?null:view,recoverExpired:!Runs.IsRunning(id)):await Agent.GetAsync(id,recoverExpired:!Runs.IsRunning(id));
+   if(disposed||current!=id)return;
+   if(!ReferenceEquals(view,next)){var nextPatches=await Conversations.PatchesAsync(id);if(disposed||current!=id)return;view=next;patches=nextPatches;parsed.Clear();}
+   viewerId=next.ViewerId;Outbox.Reconcile(id,viewerId,next.Turns.Select(t=>t.Id));
+   foreach(var key in liveEvents.Keys.Where(k=>!next.Turns.Any(t=>t.Id==k.Item1&&!t.ContentRestricted)||next.Events.Any(e=>e.TurnId==k.Item1&&e.Sequence==k.Item2)).ToArray())liveEvents.Remove(key);
+  }
+  catch(RuleViolation ex){if(ex.Code is not ("data_conflict" or "maintenance_busy")){view=null;patches=[];liveEvents.Clear();}error=ex.Message;}
+  finally{refreshing=false;}
+  await Report();
+ }
+ async Task Switch(ChangeEventArgs e)
+ {
+  if(Blocked)return;
+  if(Guid.TryParse(e.Value?.ToString(),out var id)){current=id;await LoadCurrent();await Scroll();}
+ }
+ async Task Refresh(){await LoadList();}
+ async Task Confirm(AgentProposal proposal)
+ {
+  if(Blocked)return;managing=true;error=null;
+  try{await Runs.ConfirmAsync(await CurrentUser.IdentityAsync(),proposal);await LoadCurrent();await Saved.InvokeAsync();}
+  catch(RuleViolation ex){error=ex.Message;}finally{managing=false;}
+ }
+ async Task Cancel(AgentProposal proposal)
+ {
+  if(Blocked)return;managing=true;error=null;
+  try{await Runs.CancelProposalAsync(await CurrentUser.IdentityAsync(),proposal);await LoadCurrent();}
+  catch(RuleViolation ex){error=ex.Message;}finally{managing=false;}
+ }
+ async Task NewConversation()
+ {
+  if(Blocked)return;managing=true;menuVersion++;
+  try{current=await Conversations.CreateAsync(TemplateId);await LoadList();await Scroll();}catch(RuleViolation ex){error=ex.Message;}finally{managing=false;}
+ }
+ async Task ArchiveOrRestore()
+ {
+  if(Blocked||current is not Guid id)return;managing=true;menuVersion++;
+  try{if(Archived)await Agent.RestoreAsync(id);else await Agent.ArchiveAsync(id);await LoadList();}catch(RuleViolation ex){error=ex.Message;}finally{managing=false;}
+ }
+ async Task RequestReanalysis(){if(Blocked)return;menuVersion++;await Reanalyze.InvokeAsync();}
+ async Task Send(string? preset=null,bool includeSelection=true)
+ {
+  var text=(preset??input).Trim();if(text.Length==0||ReadOnly)return;
+  await Submit(new(Guid.NewGuid(),text,true,viewerId,[]),includeSelection,preset is null);
+ }
+ Task Submit(ConversationComposerSubmission submission)=>Submit(submission,true,true);
+ async Task Submit(ConversationComposerSubmission submission,bool includeSelection,bool clearInput)
+ {
+  if(ReadOnly)return;error=null;managing=true;
+  try
+  {
+   if(DraftDirty&&(SaveDraft is null||!await SaveDraft())){error=T["草稿未保存，消息尚未发送。请检查校对内容后重试。"];return;}
+   if(current is null){current=await Conversations.GetOrCreateAsync(TemplateId);await LoadList();}
+   if(view is null)return;
+   if(includeSelection&&SelectedLocation is {} location)submission=submission with{Text="[当前选中："+location+"] "+submission.Text};
+   submission=submission with{Executor=viewerId};
+   var pending=Outbox.Add(current!.Value,viewerId,"",false,submission,clearInput?composer?.DetachFiles()??[]:[]);
+   Outbox.Schedule(pending,(message,token)=>Outbox.DeliverAsync(message,Agent,Runs,()=>CurrentUser.IdentityAsync(),token));
+   if(clearInput){if(composer is not null)await composer.MarkSent();else input="";}
+   StateHasChanged();await Scroll();
+  }
+  catch(RuleViolation ex){error=ex.Message;}
+  finally{managing=false;await Report();}
+ }
+ void RetrySend(ConversationOutbox.Message pending){if(!ReadOnly)Outbox.Retry(pending);}
+ async Task ChangeConfirmationMode(string mode){if(Running||ReadOnly)return;try{if(current is null){current=await Conversations.GetOrCreateAsync(TemplateId);await LoadList();}await Agent.SetConfirmationModeAsync(current.Value,mode);if(view is not null)view.Conversation.ConfirmationMode=mode;}catch(RuleViolation ex){error=ex.Message;}}
+ async Task Stop(){if(current is {} id){try{var paused=Outbox.PauseAsync(id,viewerId);await Runs.StopAsync(await CurrentUser.IdentityAsync(),id);await paused;await LoadCurrent();}catch(RuleViolation ex){error=ex.Message;}}}
+ public override void Dispose(){base.Dispose();disposed=true;lifetime.Cancel();lifetime.Dispose();Runs.Progress-=RunProgress;Outbox.Changed-=OutboxChanged;}
+ async Task Apply(TemplatePatchProposal proposal)
+ {
+  if(Blocked||Archived||proposal.AppliedAt is not null)return;
+  if(PatchOf(proposal) is not {} patch)return;
+  if(patch.RevisionId!=RevisionId||patch.Version!=Version){error="模板版本已变化，请让小易基于当前版本重新提供建议。";return;}
+  try{await Applied.InvokeAsync(patch);await Conversations.MarkAppliedAsync(proposal.Id);await LoadCurrent();StateHasChanged();}
+  catch(RuleViolation ex){error=ex.Message;}
+ }
+ TemplatePatch? PatchOf(TemplatePatchProposal proposal)
+ {
+  if(parsed.TryGetValue(proposal.Id,out var cached))return cached;
+  try{var patch=System.Text.Json.JsonSerializer.Deserialize<TemplatePatch>(proposal.PatchJson);if(patch is not null)parsed[proposal.Id]=patch;return patch;}catch(System.Text.Json.JsonException){return null;}
+ }
+ string FixedBefore(string key){var b=Mapping.Bindings.Single(x=>x.Key==key);return b.Field switch{"$text"=>b.Text,"$keep"=>b.Resolve(Structure.Nodes.Single(n=>n.Key==key).Text,new Dictionary<string,string>()),"$review"=>T["待判断"],"$clear"=>T["清除"],_=>T["业务字段"]};}
+ TemplatePatchImpact? Impact(TemplatePatch patch){try{return TemplatePatchRules.Impact(patch,Structure,Kind,Mapping);}catch(RuleViolation){return null;}}
+ TemplateMapping? PatchPreview(TemplatePatch patch){try{return TemplatePatchRules.Apply(patch,Structure,Kind,Mapping);}catch(RuleViolation){return null;}}
+ RenderFragment PatchCard(TemplatePatchProposal proposal)=>
+  @<div class="assistant-patch">
+   <b>@T[proposal.Id==LatestPatch?.Id?"建议已生成，尚未应用":"建议修改"]</b>
+   @if(PatchOf(proposal) is {} patch)
+   {
+    @if(proposal.AppliedAt is null&&Impact(patch) is {} impact){<small>@T.Format("绑定 {0} 处 · 保留 {1} 处 · 清除 {2} 处",impact.Bound,impact.Kept,impact.Cleared)</small><small>@T.Format("应用后待判断 {0} 处",impact.Pending)</small>}
+    @if(proposal.AppliedAt is null&&PatchPreview(patch) is {} after){<TemplateReviewWarnings Kind="@Kind" Structure="@Structure" Mapping="@after"/>}
+    <details><summary>@T["查看修改说明"]</summary><ul>
+     @if(patch.RepeatRegions is not null){@foreach(var loop in patch.RepeatRegions){<li>@T[loop.Value.Label] → @loop.Key</li>}}
+     @if(patch.RepeatGroups is not null){@foreach(var loop in patch.RepeatGroups){<li>@loop.Value → @loop.Key</li>}}
+     @if(patch.RepeatGroup is not null){<li>@T.Format("循环行 → {0}",patch.RepeatGroup)</li>}
+     @if(patch.RowRoles is {Count:>0}){<li>@T.Format("行角色 {0} 处",patch.RowRoles.Count)</li>}
+     @foreach(var change in patch.Bindings.Where(b=>b.Field=="$text")){<li><b>@Structure.Nodes.Single(n=>n.Key==change.Key).Location</b><div>@T["修改前"]：@FixedBefore(change.Key)</div><div style="white-space:pre-wrap">@T["修改后"]：@change.Text</div></li>}
+     @if(patch.ClearRows.Count>0){<li>@T.Format("整行清除 {0} 行",patch.ClearRows.Count)</li>}
+    </ul>
+    @if(patch.Reason.Length>0){<small>@patch.Reason</small>}</details>
+   }
+   @if(proposal.AppliedAt is null){<button class="button primary" disabled="@(Blocked||Archived||PatchOf(proposal)?.RevisionId!=RevisionId||PatchOf(proposal)?.Version!=Version)" title="@T["应用到校对草稿，检查后再保存。"]" @onclick="()=>Apply(proposal)">@T["应用到预览"]</button>}
+   else{<span class="pill ok">@T["已应用"]</span>}
+   @if(proposal.AppliedAt is null&&(PatchOf(proposal)?.RevisionId!=RevisionId||PatchOf(proposal)?.Version!=Version)){<small>@T["此建议对应旧版本，请让小易重新核对。"]</small>}
+  </div>;
+ void AddContext(){if(SelectedLocation is {} location)input=(input.Length>0?input+" ":"")+"["+location+"]";}
+ async Task Scroll(){try{await JS.InvokeVoidAsync("monoAssistant.scroll",log);}catch(JSException){}}
+}

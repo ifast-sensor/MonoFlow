@@ -1,0 +1,23 @@
+.upload-default { max-width: 240px; }
+.knowledge-drop-zone { position: relative; display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 170px; padding: 22px; border: 1px dashed var(--ui-line,#9dbdb8); border-radius: 12px; background: var(--ui-accent-soft,#f6faf9); color: var(--ui-ink,#597b75); text-align: center; transition: background .15s, border-color .15s; }
+.knowledge-drop-zone:hover,.knowledge-drop-zone:focus-within,.knowledge-drop-zone.dragging { background: var(--ui-success-soft,#edf7f3); border-color:var(--ui-accent,#167e7f); }
+.knowledge-drop-zone.is-busy { opacity: .7; }
+.knowledge-drop-zone ::deep input[type=file] { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.upload-symbol { font-size: 30px; line-height: 1; color: var(--ui-accent,#25877d); }
+.knowledge-drop-zone strong { font-size: 15px; color: var(--ui-ink,#315e56); }
+.knowledge-drop-zone small { font-size: 11px; }
+.upload-queue { margin-top: 20px; }
+.upload-item { display: grid; grid-template-columns: minmax(0,1fr) minmax(110px,.7fr) 100px 22px; align-items: center; gap: 12px; padding: 15px 0; border-bottom: 1px solid var(--line); }
+.upload-file-info { min-width: 0; }
+.upload-file-info strong { display: block; overflow-wrap: anywhere; font-size: 13px; }
+.upload-file-info small { display: block; color: var(--muted); margin-bottom: 7px; }
+.upload-file-info input { width: 100%; font-size: 12px; }
+.upload-item-state { min-width: 0; font-size: 12px; overflow-wrap: anywhere; }
+.upload-item-state small { display: block; }
+.upload-item-state progress { display: block; width: 100%; height: 6px; margin-top: 8px; accent-color: var(--teal); }
+.upload-item select { width: 100%; font-size: 11px; padding: 7px; }
+.upload-remove { font-size: 20px; color: var(--ui-danger,#9d4438); }
+.upload-summary { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; color: var(--muted); font-size: 12px; }
+.upload-note { font-size: 12px; margin: 16px 0 0; }
+.upload-buttons { display: flex; justify-content: flex-end; margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--line); }
+@media(max-width:600px){.upload-item{grid-template-columns:minmax(0,1fr) 90px 22px}.upload-file-info{grid-column:1/3}.upload-item-state{grid-column:1}.upload-remove{grid-column:3;grid-row:1/3}.knowledge-drop-zone{padding:18px}}

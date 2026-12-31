@@ -1,0 +1,50 @@
+@inject WorkspaceService Service
+<Feedback Error="@error" Success="@success"/>
+@if(Selection.Count > 0) {
+ <div class="bulk-toolbar" role="region" aria-label='@T["批量操作"]'>
+  <span>@T.Format("已选择 {0} 项",Selection.Count)</span><small>@T["仅当前页"]</small>
+  <button type="button" class="button danger" disabled="@Selection.Busy" @onclick="Preview">@T[preview is null?(Kind=="knowledge"?"移除所选":"删除所选"):"重新检查"]</button>
+  <button type="button" class="button" disabled="@Selection.Busy" @onclick="Clear">@T["取消选择"]</button>
+ </div>
+}
+@if(preview is not null) {
+ <section class="bulk-review" aria-label='@T[Kind=="knowledge"?"移除检查":"删除检查"]'>
+  <h2>@T[Kind=="knowledge"?"移除检查":"删除检查"]</h2>
+  <ul>@foreach(var item in preview){<li><strong>@(item.Label=="记录不可访问"?T[item.Label]:item.Label)</strong>@if(item.AdminDelete){<span class="tag amber">@T["需填写删除说明"]</span> <small class="muted">@T["当前状态"]：@T[StatusLabel(Kind,item.Status)]</small>} <span class="@(item.Allowed?"muted":"error-text")">@T[item.Allowed?(item.AdminDelete?SpecialDeleteNote:item.Explanation.Length>0?item.Explanation:"可删除"):item.Reason]</span>@if(item.RelatedUrl is not null){<a href="@item.RelatedUrl">@T["查看关联单据"]</a>}</li>}</ul>
+  @if(ReasonRequired){<label>@T[ReasonLabel??"删除说明"]<input @bind="reason" @bind:event="oninput" maxlength="500" disabled="@Selection.Busy"/></label>}
+  <div class="bulk-review-footer">
+   <p class="muted">@T[ReviewMessage??(Blocked?"请取消选择不能删除的记录后重试。":HasAdminDelete?"删除不可恢复，其他单据不会一并删除。请核对单号和状态后填写删除说明。":Kind=="knowledge"?"移除后所有版本立即停止访问，原件按留存规则保留。":preview.All(p=>p.Action=="deactivate")?"停用后可重新启用。":Kind is "customer" or "product"?"删除后不可恢复；已有引用的记录将停用。":"删除后不可恢复；单据编号保留。")]</p>
+   <div class="actions">
+    @if(!Blocked){<button type="button" class="button danger" disabled="@(Selection.Busy||ReasonRequired&&reason.Trim().Length==0)" @onclick="Confirm">@T.Format(Kind=="knowledge"?"确认移除 {0} 项":preview.All(p=>p.Action=="deactivate")?"确认停用 {0} 项":preview.Any(p=>p.Action=="deactivate")?"确认处理 {0} 项":"确认删除 {0} 项",preview.Count)</button>}
+    <button type="button" class="button" disabled="@Selection.Busy" @onclick="()=>preview=null">@T["返回列表"]</button>
+   </div>
+  </div>
+ </section>
+}
+@code {
+ [Parameter,EditorRequired] public string Kind {get;set;}="";
+ [Parameter,EditorRequired] public BulkSelection Selection {get;set;}=default!;
+ [Parameter] public EventCallback Changed {get;set;}
+ [Parameter] public EventCallback Deleted {get;set;}
+ // Knowledge passes a label for its removal reason; a special deletion adds the same field automatically.
+ [Parameter] public string? ReasonLabel {get;set;}
+ [Parameter] public string? ReviewMessage {get;set;}
+ [Parameter] public string? SuccessMessage {get;set;}
+ [Parameter] public Func<IReadOnlyList<DeleteItem>,Task<IReadOnlyList<DeletePreview>>>? PreviewItems {get;set;}
+ [Parameter] public Func<IReadOnlyList<DeleteItem>,IReadOnlyDictionary<Guid,string>,string?,Task<int>>? DeleteItems {get;set;}
+ IReadOnlyList<DeletePreview>? preview; DeleteItem[] confirmed=[]; int revision=-1; string lastKind=""; BulkSelection? lastSelection; string? error,success; string reason="";
+ bool Blocked=>preview?.Any(x=>!x.Allowed)==true;
+ bool HasAdminDelete=>preview?.Any(p=>p.AdminDelete)==true;
+ string SpecialDeleteNote=>Kind switch{
+  "shipment"=>"删除后将重新计算发货数量，签收、冲正和退货记录会留档。",
+  "contract"=>"有效来源订单将接回合同的回款和开票记录，按订单金额重新计算。凭证和审计保留。",
+  "order"=>"订单结算记录和凭证留档，已生效合同的账目不变。",
+  _=>"特殊删除需填写说明；编号与审计保留。"
+ };
+ bool ReasonRequired=>ReasonLabel is not null||HasAdminDelete;
+ static string StatusLabel(string kind,string status)=>status.Length==0?"—":kind=="loan"?LoanUi.State(status):SalesUi.State(status);
+ protected override void OnParametersSet() { if(lastKind!=Kind||lastSelection!=Selection||revision!=Selection.Revision){lastKind=Kind;lastSelection=Selection;revision=Selection.Revision;preview=null;confirmed=[];error=success=null;reason="";} }
+ async Task Clear(){Selection.Clear();preview=null;reason="";await Changed.InvokeAsync();}
+ async Task Preview(){if(Selection.Busy||Selection.Count==0)return;Selection.Busy=true;error=success=null;preview=null;confirmed=Selection.Items;var selected=Selection;var expected=selected.Revision;var kind=Kind;await Changed.InvokeAsync();try{var result=PreviewItems is null?await Service.PreviewDeleteAsync(kind,confirmed,true):await PreviewItems(confirmed);if(selected==Selection&&expected==Selection.Revision&&kind==Kind)preview=result;}catch(RuleViolation ex){error=ex.Message;}finally{Selection.Busy=false;await Changed.InvokeAsync();}}
+ async Task Confirm(){if(Selection.Busy||preview is null||preview.Any(x=>!x.Allowed))return;if(ReasonRequired&&reason.Trim().Length==0){error=ReasonLabel is null?"请填写删除说明。":"请填写移除原因。";await Changed.InvokeAsync();return;}Selection.Busy=true;error=success=null;await Changed.InvokeAsync();try{var stopped=preview.Count(p=>p.Action=="deactivate");if(DeleteItems is null)await Service.DeleteAsync(Kind,confirmed,preview.ToDictionary(p=>p.Id,p=>p.Action),reason,true);else await DeleteItems(confirmed,preview.ToDictionary(p=>p.Id,p=>p.Action),reason);preview=null;success=SuccessMessage??(Kind=="knowledge"?"所选资料已移除；原件按留存规则保留。":stopped>0?"所选记录已按预览删除或停用，历史引用保留。":"所选记录已删除");await Deleted.InvokeAsync();}catch(RuleViolation ex){error=ex.Message;preview=null;}finally{Selection.Busy=false;await Changed.InvokeAsync();}}
+}

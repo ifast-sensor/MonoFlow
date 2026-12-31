@@ -1,0 +1,41 @@
+@page "/contracts/archive"
+@attribute [Authorize]
+@inject WorkspaceService Workspace
+@inject ContractService Contracts
+@inject NavigationManager Navigation
+<PageTitle>@T["历史合同归档"]</PageTitle>
+<DocumentHeader Kind="contract"><Title>@T["历史合同归档"]</Title><Metadata>@T["保存合同原件，可按原件补录标的，不跟踪履约。"]</Metadata></DocumentHeader>
+<Feedback Error="@error" Busy="busy"/>
+@if(ready){<section class="panel"><div class="panel-body">
+<EditForm Model="input" OnSubmit="Save"><fieldset disabled="@busy"><BusinessPicker Products="false" Selected="SelectCustomer"/>
+@if(customerName.Length>0){<p>@T["客户"]：<strong>@customerName</strong></p>}
+<div class="form-grid"><label>@T["合同类型"]<InputSelect aria-label='@T["合同类型"]' @bind-Value="input.BusinessKind"><option value="other">@T["其他合同"]</option><option value="rental">@T["租赁合同"]</option><option value="sale">@T["销售合同"]</option></InputSelect></label><label>@T["业务标题"]<input @bind="input.Title" maxlength="160"/></label>
+<label>@T["单据日期"]<DateInput @bind-Value="input.Date"/></label>
+<label>@T["对方合同编号（选填）"]<input @bind="input.ExternalNumber" maxlength="100"/></label>
+<label>@T["含税总额（选填）"]<InputNumber @bind-Value="input.Amount" step="0.01"/></label></div>
+@if(input.Amount.HasValue&&actor?.Has("contract.receipt.write")==true){
+ <div class="form-grid"><label>@T["历史回款"]<select @bind="opening"><option value="">@T["待核实"]</option><option value="paid">@T["已结清"]</option><option value="partial">@T["尚有未收"]</option></select></label>
+ @if(opening=="partial"){<label>@T["历史已收金额（此前没收过款填 0）"]<InputNumber @bind-Value="received" min="0" step="0.01"/></label>}</div>
+}
+@if(input.Amount is null){<p class="muted" role="status">@T["合同含税总额未填写，可继续保存。"]</p>}
+<div class="form-grid"><label>@T[input.BusinessKind=="rental"?"租期开始（选填）":"有效期开始（选填）"]<DateInput @bind-Value="input.EffectiveFrom"/></label><label>@T[input.BusinessKind=="rental"?"租期结束（选填）":"有效期结束（选填）"]<DateInput @bind-Value="input.EffectiveTo"/></label></div>
+<ContactEditor CustomerId="input.CustomerId" @bind-Value="input.Contact" Label="合同联系人" Editable="true"/>
+<div class="form-grid"><label>@T["对方签署人（选填）"]<input @bind="input.CounterpartySigner" maxlength="80"/></label><label>@T["签署人职务（选填）"]<input @bind="input.CounterpartySignerTitle" maxlength="100"/></label></div>
+<ContractSigningParty Draft="partyDraft" Actor="actor!" Editable="true"/>
+<p class="muted">@T["签约主体、联系人和期限按原件或已确认信息填写；未知可留空，不自动套用当前档案。租赁金额为约定租金总额，押金及计费方式可记在备注。"]</p>
+<label>@T["备注（选填）"]<textarea @bind="input.Note" maxlength="1000" rows="2"></textarea></label>
+<label>@T["合同原件"]<InputFile OnChange="SelectFile" accept=".pdf,.docx,.xlsx,.png,.jpg,.jpeg"/></label>
+<p class="muted">@T["支持 PDF、Word、Excel 和图片，单个最多 50 MB；金额未知可留空。保存后可按原件补录标的；不建立订单及发货关系、不办理审批或签署。"]</p>
+<div class="actions"><button type="submit" class="button primary" disabled="@(busy||file is null||input.CustomerId==Guid.Empty)">@T["保存合同记录"]</button><a class="button" href="contracts">@T["返回列表"]</a></div>
+</fieldset></EditForm></div></section>}
+@code{
+ string opening="";decimal? received;
+ ContractArchiveInput input=new();ContractDraft partyDraft=new(){RefreshSigningParty=true};Actor? actor;IBrowserFile? file;string customerName="";Guid key=Guid.NewGuid();bool busy,ready;string? error;
+ protected override async Task OnInitializedAsync(){try{var a=await Workspace.MeAsync();actor=a;ResourceAuthorization.For("contract",new(a.CompanyId,a.Id)).Require(a,"contract.view","contract.write","contract.archive","contract.amount.read","contract.attachment.upload","contract.attachment.read");a.Require("customer.view");ready=true;}catch(RuleViolation ex){error=ex.Message;}}
+ void SelectCustomer(PickerItem item){input.CustomerId=item.Id;input.Contact=ContactSnapshot.Empty;customerName=item.Name;if(string.IsNullOrWhiteSpace(input.Title))input.Title=item.Name+"合同";key=Guid.NewGuid();}
+ void SelectFile(InputFileChangeEventArgs e){file=e.File;error=null;key=Guid.NewGuid();if(file.Size>AttachmentService.MaximumBytes){file=null;error="单个附件不能超过 50 MB。";}}
+ async Task Save(){if(busy||file is null)return;busy=true;error=null;input.SigningPartyId=partyDraft.SigningPartyId;try{
+  if(input.Amount.HasValue&&opening=="partial"&&(!received.HasValue||received>=input.Amount))throw new RuleViolation("历史已收金额应小于合同总额。已全部收齐请选择“已结清”。");
+  input.OpeningReceived=input.Amount is null?null:opening switch{"paid"=>input.Amount,"partial"=>received,_=>null};
+  await using var stream=file.OpenReadStream(AttachmentService.MaximumBytes);var id=await Contracts.ArchiveAsync(input,key,file.Name,stream);Navigation.NavigateTo($"contracts/{id}?section=files");}catch(RuleViolation ex){error=ex.Message;key=Guid.NewGuid();}catch(IOException){error="文件读取失败，请重新选择。";}finally{busy=false;}}
+}

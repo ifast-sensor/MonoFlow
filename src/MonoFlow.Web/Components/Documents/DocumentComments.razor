@@ -1,0 +1,13 @@
+@inject DocumentCommentService Service
+@inject WorkspaceService Workspace
+@inject CollaborationService Collaboration
+@if(canWrite||comments.Count>0||error is not null){
+<section class="panel"><div class="panel-head"><h2>@T["评论"]</h2></div><div class="panel-body"><Feedback Error="@error" Success="@success" Busy="busy"/>@foreach(var c in comments){<article><b>@c.Author</b> <span class="muted">@c.UpdatedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm") · @($"V{c.Version}")</span><p style="white-space:pre-wrap">@c.Body</p>@if(canWrite&&c.AuthorId==actor?.Id){<button class="button" @onclick="()=>Edit(c)">@T["编辑"]</button>}</article>}@if(canWrite){<form @onsubmit="Save" @onsubmit:preventDefault><label>@T["评论内容"]<textarea @bind="body" maxlength="2000" required></textarea></label><div class="actions"><button class="button" disabled="@busy">@T["保存评论"]</button>@if(editing is not null){<button type="button" class="button" @onclick='()=>{editing=null;body="";}'>@T["取消"]</button>}</div></form>}</div></section>
+}
+
+@code{[Parameter,EditorRequired]public BusinessTarget Target{get;set;}=null!;Actor? actor;string? error,success;string body="";bool canWrite,busy;DocumentComment? editing;IReadOnlyList<DocumentComment> comments=[];Guid loaded;
+ protected override async Task OnParametersSetAsync(){if(loaded==Target.Id)return;loaded=Target.Id;editing=null;body="";await Load();}
+ async Task Load(){try{actor=await Workspace.MeAsync();comments=await Service.PageAsync(Target);var info=await Collaboration.GetAsync(Target);canWrite=ResourceAuthorization.For(Target.Kind,info.Document.Access).Can(actor,"document.comment",Target.Kind+".amount.read");}catch(RuleViolation ex){error=ex.Message;comments=[];canWrite=false;}}
+ void Edit(DocumentComment c){editing=c;body=c.Body;}
+ async Task Save(){if(busy)return;busy=true;error=success=null;try{await Service.SaveAsync(new(Target,editing?.Id??Guid.NewGuid(),editing?.Version??0,Guid.NewGuid(),body));editing=null;body="";await Load();success="评论已保存。";}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}}
+}

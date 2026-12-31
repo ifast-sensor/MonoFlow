@@ -1,0 +1,55 @@
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+@inject WebAssetVersions AssetVersions
+<span class="browser-voice-input" hidden="@(!available&&message is null)">
+ <button @ref="button" type="button" class="voice-button" hidden="@(!available)" disabled="@Disabled" data-language="@T.Language" aria-label='@T[active?"结束语音输入":"语音输入"]' title='@T[active?"结束语音输入":"语音输入"]' aria-pressed="@(active?"true":"false")">
+  <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8"/></svg>
+ </button>
+ @if(message is not null){<span class="voice-status" role="status">@T[message]</span>}
+</span>
+@code{
+ [Parameter,EditorRequired]public string InputId{get;set;}="";
+ [Parameter]public bool Disabled{get;set;}
+ [Parameter]public EventCallback<bool> AvailableChanged{get;set;}
+ [Parameter]public EventCallback<bool> ActiveChanged{get;set;}
+ ElementReference button;IJSObjectReference? module;DotNetObjectReference<BrowserVoiceInput>? reference;
+ bool available,active,disposed;string? message;
+ protected override async Task OnAfterRenderAsync(bool firstRender)
+ {
+  if(!firstRender)return;
+  try{
+   module=await JS.InvokeAsync<IJSObjectReference>("import","./"+AssetVersions.For("browser-voice-input.js"));
+   if(disposed){await module.DisposeAsync();module=null;return;}
+   reference=DotNetObjectReference.Create(this);
+   var supported=await module.InvokeAsync<bool>("initialize",button,InputId,reference);
+   if(disposed)return;
+   available=supported;await AvailableChanged.InvokeAsync(available);StateHasChanged();
+  }catch(JSDisconnectedException){}
+  catch(JSException){/* Keep ordinary keyboard input when browser initialization fails. */}
+ }
+ [JSInvokable]public async Task Changed(bool supported,bool listening,string? state)
+ {
+  if(disposed)return;
+  var availabilityChanged=available!=supported;var activityChanged=active!=listening;
+  available=supported;active=listening;
+  message=state switch{
+   "listening"=>"正在聆听，再点一次结束。",
+   "stopping"=>"正在识别，再点一次取消。",
+   "no-speech"=>"未听清，请重试或使用键盘输入。",
+   "not-allowed"=>"麦克风未获授权，可使用键盘语音或打字。",
+   "limit"=>"语音文字超出输入长度，请分段输入。",
+   "unavailable"=>"浏览器语音暂不可用，可使用键盘语音或打字。",
+   _=>null
+  };
+  if(availabilityChanged)await AvailableChanged.InvokeAsync(available);
+  if(activityChanged)await ActiveChanged.InvokeAsync(active);
+  await InvokeAsync(StateHasChanged);
+ }
+ public async ValueTask DisposeAsync()
+ {
+  disposed=true;
+  try{if(module is not null){await module.InvokeVoidAsync("dispose",button);await module.DisposeAsync();}}
+  catch(JSDisconnectedException){}
+  finally{reference?.Dispose();base.Dispose();}
+ }
+}

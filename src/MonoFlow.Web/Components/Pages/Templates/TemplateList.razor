@@ -1,0 +1,115 @@
+@page "/quotations/templates"
+@page "/contracts/templates"
+@page "/shipments/templates"
+@attribute [Authorize]
+@inject TemplateService Service
+@inject TemplateDefaultService Defaults
+@inject WorkspaceService Workspace
+@inject NavigationManager Navigation
+<WorkspacePageTitle Title="@heading"/>
+<div class="heading"><div><h1>@T[heading]</h1><p>@T["模板原件只支持 Word（.docx）和 Excel（.xlsx）；输出可额外生成一份固定版式的 PDF 载体。"]</p></div></div>
+<InternalTabs Busy="busy">
+<Feedback Error="@error" Success="@success"/>
+@if(allowed)
+{
+ @if(kind=="contract"){<section class="panel"><div class="panel-body"><p>@T["可从销售合同示例版式开始，补充并核对公司常用条款后上传、试打和发布。"]</p><a class="button" href="template-examples/sales-contract.docx" download>@T["下载合同模板示例"]</a></div></section>}
+ <section class="panel">
+  <div class="panel-head"><h2>@T["模板原件与校对进度"]</h2><div class="actions"><TemplateUploadDrawer @key="kind" Kind="@kind" Uploaded="Open" Disabled="busy"/><button class="button" disabled="@busy" @onclick="Refresh">@T["刷新"]</button></div></div>
+  @if(Stale(options.Chinese)){<p class="default-notice" role="status">@T["中文默认模板已停用或更新，请重新设置。"]</p>}
+  @if(Stale(options.English)){<p class="default-notice" role="status">@T["英文默认模板已停用或更新，请重新设置。"]</p>}
+  <div class="table-wrap"><table><thead><tr><th>@T["模板名称"]</th><th>@T["格式 / 修订"]</th><th>@T["状态"]</th><th>@T["默认打印"]</th><th></th></tr></thead><tbody>
+  @foreach(var item in items)
+  {
+   var published=options.Publications.SingleOrDefault(p=>p.TemplateId==item.Id&&p.Id==item.PublishedId);
+   <tr @key="item.Id">
+    <td class="text-cell"><a href="@($"{module}/templates/{item.Id}")">@item.Name</a><small>@item.Filename</small></td>
+    <td class="nowrap">@OfficeFileFormat.Label(item.Format) · R@(item.Revision)</td>
+    <td><span class="tag">@T[TemplateStatus.Label(item.State)]</span>@if(published is not null){<small>@T.Format("已发布 R{0}",published.Revision)</small>}</td>
+    <td>
+     @if(published is not null)
+     {
+      <div class="template-defaults">
+       @if(options.Chinese?.PublicationId==published.Id){<span class="tag green">@T["中文默认"]</span>}
+       else if(canSetDefault){<button class="button" disabled="@busy" @onclick='()=>SetDefault(published,"zh-CN")'>@T["设为中文默认"]</button>}
+       @if(options.English?.PublicationId==published.Id){<span class="tag green">@T["英文默认"]</span>}
+       else if(canSetDefault){<button class="button" disabled="@busy" @onclick='()=>SetDefault(published,"en-US")'>@T["设为英文默认"]</button>}
+      </div>
+     }
+     else if(defaultsLoaded){<span class="muted">@T["尚未发布"]</span>}else{<BusySpinner/>}
+    </td>
+    <td class="right nowrap"><div class="actions"><a class="text-link" href="@($"{module}/templates/{item.Id}")">@T["整理与校对 →"]</a><button class="button danger" disabled="@busy" @onclick="()=>PreviewDelete(item)">@T["删除"]</button></div></td>
+   </tr>
+  }
+  </tbody></table></div>
+  <ListPager Total="page.Total" Page="query.Page" PageSize="query.PageSize" Busy="busy" PageChanged="Go" PageSizeChanged="Resize"/>
+  @if(!busy&&string.IsNullOrEmpty(error)&&items.Count==0){<EmptyState Title="暂无模板，上传原件开始整理"/>}
+ </section>
+ <p class="muted">@T["校对并核验三组样张后可发布，供报价、合同和发货单打印留档。"]</p>
+}
+</InternalTabs>
+@if(deletion is not null)
+{
+ <DeleteConfirmation Title="删除模板" Subject="@deletion.Name" Description="@(deletion.OutputCount>0?$"该模板已有 {deletion.OutputCount} 条单据输出。删除后将从列表移除并取消默认设置，历史文件及其依赖版本保留。":"将删除模板原件、修订和测试样张，同时取消默认设置。此操作不可撤销。")" Busy="busy" Error="@deleteError" Confirmed="Delete" Cancelled="CancelDelete"/>
+}
+@code {
+ string kind="quotation",module="quotations",heading="报价单";string? error,success;bool allowed,canSetDefault,busy,defaultsLoaded;
+ ListQuery query=new();PageResult<PrintTemplate> page=new([],0,1,20);
+ IReadOnlyList<PrintTemplate> items=[];
+ TemplateDefaultOptions options=new([],null,null);
+ int loadVersion,refreshVersion;
+ TemplateDeletion? deletion;string? deleteError;
+ protected override async Task OnParametersSetAsync()
+ {
+  module=Navigation.ToBaseRelativePath(Navigation.Uri).StartsWith("contracts")?"contracts":Navigation.ToBaseRelativePath(Navigation.Uri).StartsWith("shipments")?"shipments":"quotations";
+  var next=module=="contracts"?"contract":module=="shipments"?"shipment":"quotation";if(kind!=next){query.Page=1;items=[];options=new([],null,null);defaultsLoaded=false;allowed=false;}kind=next;await Refresh();
+ }
+ bool Stale(TemplateDefault? rule)=>rule is not null&&!options.Publications.Any(p=>p.Id==rule.PublicationId);
+ async Task Load()
+ {
+  var request=++loadVersion;var currentKind=kind;
+  var snapshot=new ListQuery{Page=query.Page,PageSize=query.PageSize};
+  var actor=await Workspace.MeAsync();
+  var loaded=await Service.PageAsync(currentKind,snapshot);
+  if(request!=loadVersion||currentKind!=kind)return;
+  heading=actor.Has(kind+".view")?WorkspaceTabs.Module(module).Title:kind switch{"contract"=>"合同模板","shipment"=>"发货模板",_=>"报价模板"};
+  canSetDefault=actor.Has("template.publish");page=loaded;items=page.Items;query.Page=page.Page;allowed=true;StateHasChanged();
+  var defaults=await Defaults.OptionsAsync(currentKind);
+  if(request==loadVersion&&currentKind==kind){options=defaults;defaultsLoaded=true;}
+ }
+ Task Go(int value){query.Page=value;return Refresh();}
+ Task Resize(int value){query.PageSize=value;query.Page=1;return Refresh();}
+ async Task Refresh()
+ {
+  var request=++refreshVersion;busy=true;error=success=null;
+  try{await Load();}catch(RuleViolation ex){if(request==refreshVersion){allowed=false;items=[];error=ex.Message;}}finally{if(request==refreshVersion)busy=false;}
+ }
+ async Task SetDefault(PrintTemplateOption published,string language)
+ {
+  if(busy||!canSetDefault)return;busy=true;error=success=null;
+  var rule=language=="zh-CN"?options.Chinese:options.English;
+  try
+  {
+   await Defaults.SaveAsync(new(){Kind=kind,Language=language,PublicationId=published.Id,Revision=rule?.Revision??0},Guid.NewGuid());
+   await Load();success=language=="zh-CN"?"中文默认模板已设置。":"英文默认模板已设置。";
+  }
+  catch(RuleViolation ex)
+  {
+   error=ex.Message;
+   try{await Load();}catch(RuleViolation){allowed=false;items=[];}
+  }
+  finally{busy=false;}
+ }
+ void Open(Guid id)=>Navigation.NavigateTo($"/{module}/templates/{id}");
+ async Task PreviewDelete(PrintTemplate item)
+ {
+  if(busy)return;busy=true;error=success=deleteError=null;
+  try{deletion=await Service.PreviewDeleteAsync(item.Id);}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}
+ }
+ void CancelDelete(){if(!busy){deletion=null;deleteError=null;}}
+ async Task Delete()
+ {
+  if(busy||deletion is null)return;busy=true;deleteError=null;
+  try{await Service.DeleteAsync(deletion.Id,deletion.Version);deletion=null;await Load();success="模板已删除。";}
+  catch(RuleViolation ex){deleteError=ex.Message;}finally{busy=false;}
+ }
+}

@@ -1,0 +1,9 @@
+@page "/account/weixin"
+@attribute [Authorize]
+
+<WorkspacePageTitle/>
+<div class="heading"><h1>@T["个人微信"]</h1></div>
+<section class="panel">
+ <div class="panel-head"><h2>@T["微信中的小易"]</h2></div>
+ <div class="panel-body"><WeixinConnection/></div>
+</section>

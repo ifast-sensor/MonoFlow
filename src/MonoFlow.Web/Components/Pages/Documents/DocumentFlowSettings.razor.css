@@ -1,0 +1,15 @@
+.flow-editor input:not([type=checkbox]):not([type=radio]),.flow-editor select{width:100%;min-width:0}
+.flow-stage-editor{display:grid;grid-template-columns:240px minmax(0,1fr);gap:20px;padding:18px 20px}
+.flow-stage-list ol{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:5px}
+.flow-stage-list button{display:flex;align-items:center;gap:10px;width:100%;padding:10px;border:1px solid var(--line);border-radius:7px;background:var(--ui-surface-subtle,#f7f9fa);color:var(--ink);font:inherit;text-align:left;cursor:pointer}
+.flow-stage-list button[aria-current=true]{border-color:var(--teal);background:var(--ui-accent-soft,#e8f5f2)}
+.flow-stage-number{display:grid;place-items:center;width:24px;height:24px;flex:none;border:1px solid var(--line);border-radius:50%;font-size:12px}
+.flow-stage-list strong{font-size:13px;overflow-wrap:anywhere}.flow-stage-list small{display:block;color:var(--muted);font-size:11px;margin-top:3px}
+.flow-stage-form{min-width:0;margin:0;padding:0;border:0}.flow-stage-form .actions{margin-top:14px}
+.stage-flags{display:flex;flex-wrap:wrap;gap:8px 16px;margin-top:12px}.stage-flags .check{margin:0}
+.flow-transition-list{padding:16px 20px}.flow-transition-group{border:1px solid var(--line);border-radius:8px;margin-bottom:10px;overflow:hidden}
+.flow-transition-group>summary{display:flex;align-items:center;gap:10px;padding:12px 14px;cursor:pointer;background:var(--ui-surface-subtle,#f7f9fa)}
+.flow-transition-group>summary>span:last-child{margin-left:auto}.flow-transition-group[open]>summary>span:last-child{transform:rotate(180deg)}
+.flow-transition-group>p{padding:0 14px}.flow-transition{margin:0;padding:16px 14px;border:0;border-top:1px solid var(--line)}.flow-transition .actions{justify-content:flex-end}
+@media(max-width:850px){.flow-stage-editor{grid-template-columns:1fr;padding:14px;gap:14px}.flow-stage-list ol{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.flow-stage-list button{height:100%}.flow-transition-list{padding:14px}}
+@media(max-width:500px){.flow-stage-list ol{grid-template-columns:1fr}.flow-stage-form .form-grid,.flow-transition .form-grid{grid-template-columns:1fr}}

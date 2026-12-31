@@ -1,0 +1,30 @@
+@page "/products/categories"
+@attribute [Authorize]
+@inject WorkspaceService Service
+@inject IJSRuntime JS
+@if(!Embedded){<PageTitle>@T["产品分类 | 易单"]</PageTitle><div class="heading"><h1>@T["产品分类"]</h1><a class="button" href="products">@T["返回产品"]</a></div>}
+<Feedback Error="@error" Success="@success" Busy="busy"/>
+@if(allowed){
+@if(!Embedded||model is null){
+<section class="panel catalog-panel"><div class="panel-head"><h2>@T["分类列表"]</h2><button class="button primary" disabled="@busy" @onclick="New">@T["新建分类"]</button></div>
+@if(removal is not null){<MasterDataRemovePrompt Plan="removal" Busy="busy" Confirmed="Remove" Cancelled="()=>removal=null"/>}
+<div class="table-wrap"><table><thead><tr><th>@T["名称"]</th><th>@T["上级"]</th><th>@T["状态"]</th><th class="right">@T["操作"]</th></tr></thead><tbody>@foreach(var c in categories){<tr><td class="text-cell">@c.Name</td><td class="text-cell">@categories.FirstOrDefault(x=>x.Id==c.ParentId)?.Name</td><td><span class="tag">@T[c.Active?"启用":"停用"]</span></td><td><div class="actions"><button class="button" disabled="@busy" @onclick="()=>Edit(c)">@T["编辑"]</button>@if(canDelete){<button class="button danger" disabled="@busy" @onclick="()=>Preview(c)">@T["删除"]</button>}</div></td></tr>}</tbody></table></div>
+@if(categories.Count==0){<EmptyState Title="暂无分类"/>}
+<div class="catalog-note">@T["删除时先检查引用：无引用则删除，有引用则转为停用并保留历史。"] @if(!canDelete){<span>@T["删除需单独授予产品删除权限。"]</span>}</div></section>
+}
+@if(model is not null){
+@if(Embedded){<h3>@T[model.Version==0?"新建分类":"编辑分类"]</h3><CategoryEditor Model="model" Categories="categories" Busy="busy" Saved="Save" Cancelled="CloseEditor"/>}
+else{<EditDrawer Title="@(model.Version==0?"新建分类":"编辑分类")" Busy="busy" HasUnsavedChanges="()=>Dirty" Closed="()=>model=null"><ChildContent><Feedback Error="@error" Busy="busy"/><CategoryEditor Model="model" Categories="categories" Busy="busy" Saved="Save" Cancelled="CloseEditor"/></ChildContent></EditDrawer>}
+}}
+@code{
+ [Parameter]public bool Embedded{get;set;}[Parameter]public EventCallback Changed{get;set;}[Parameter]public EventCallback StateChanged{get;set;}
+ IReadOnlyList<Category> categories=[];Category? model;MasterDataRemoval? removal;bool allowed,busy,canDelete;string? error,success;string original="";
+ public bool Dirty=>model is not null&&original!=System.Text.Json.JsonSerializer.Serialize(model);public bool Busy=>busy;
+ protected override async Task OnInitializedAsync(){try{var actor=await Service.MeAsync();actor.Require("product.write");canDelete=actor.Has("product.delete");allowed=true;categories=await Service.CategoriesAsync();}catch(RuleViolation ex){error=ex.Message;}}
+ void New(){model=new();original=System.Text.Json.JsonSerializer.Serialize(model);error=success=null;removal=null;}
+ void Edit(Category c){model=new(){Id=c.Id,ParentId=c.ParentId,Name=c.Name,Active=c.Active,Version=c.Version};original=System.Text.Json.JsonSerializer.Serialize(model);error=success=null;removal=null;}
+ async Task CloseEditor(){if(busy)return;if(Dirty&&!await JS.InvokeAsync<bool>("confirm",T["还有未保存的修改，确定关闭？"]))return;model=null;error=null;}
+ async Task Save(){if(model is null||busy)return;busy=true;error=success=null;await StateChanged.InvokeAsync();try{await Service.SaveCategoryAsync(model);categories=await Service.CategoriesAsync();model=null;success="分类已保存";await Changed.InvokeAsync();}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;await StateChanged.InvokeAsync();}}
+ async Task Preview(Category c){if(busy)return;busy=true;error=success=null;await StateChanged.InvokeAsync();try{removal=await Service.PreviewMasterDataRemovalAsync("category",new(c.Id,c.Version));}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;await StateChanged.InvokeAsync();}}
+ async Task Remove(){if(busy||removal is null)return;busy=true;error=success=null;await StateChanged.InvokeAsync();try{var action=await Service.RemoveMasterDataAsync(removal);removal=null;categories=await Service.CategoriesAsync();success=action=="deactivate"?"分类已停用，引用资料保留。":"分类已删除。";await Changed.InvokeAsync();}catch(RuleViolation ex){removal=null;error=ex.Message;}finally{busy=false;await StateChanged.InvokeAsync();}}
+}

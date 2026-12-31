@@ -1,0 +1,6 @@
+.internal-tabs{display:flex;align-items:stretch;gap:4px;border-bottom:1px solid var(--line);margin:0 0 16px;overflow-x:auto;scrollbar-width:thin;padding:3px 3px 0}
+.internal-tabs button{flex:none;position:relative;border:0;border-radius:6px 6px 0 0;background:transparent;color:var(--muted);font:inherit;font-size:13px;font-weight:500;padding:10px 15px;white-space:nowrap;border-bottom:2px solid transparent}
+.internal-tabs button:hover{color:var(--doc-ink,var(--teal));background:var(--doc-soft,var(--ui-accent-soft,#eaf3f280))}
+.internal-tabs button[aria-selected="true"]{color:var(--doc-ink,var(--teal));background:var(--doc-soft,var(--ui-accent-soft,#e6f2ef));border-bottom-color:var(--doc-ink,var(--teal))}
+.internal-tabs button:focus-visible{outline:2px solid var(--doc-ink,var(--teal));outline-offset:-3px}
+@media(max-width:680px){.internal-tabs{margin-bottom:14px;gap:0}.internal-tabs button{padding:11px 13px}}

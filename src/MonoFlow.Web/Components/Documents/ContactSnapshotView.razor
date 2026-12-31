@@ -1,0 +1,14 @@
+<div class="contact-summary" role="group" aria-label="@T[Label]">
+ <span class="contact-label">@T[Label]：</span>
+ @if(Empty){<span class="contact-empty">@T["暂未添加"]</span>}
+ else{
+  <span class="contact-name"><DocumentValue Value="@Value?.Name"/></span>
+  <span class="contact-channel"><span class="channel-label">@T["电话"]</span><DocumentValue Value="@Value?.Phone"/></span>
+  <span class="contact-channel"><span class="channel-label">@T["邮箱"]</span><DocumentValue Value="@Value?.Email"/></span>
+ }
+</div>
+@code{
+ [Parameter]public ContactSnapshot? Value{get;set;}
+ [Parameter]public string Label{get;set;}="商务联系人";
+ bool Empty=>string.IsNullOrWhiteSpace(Value?.Name)&&string.IsNullOrWhiteSpace(Value?.Phone)&&string.IsNullOrWhiteSpace(Value?.Email);
+}

@@ -1,0 +1,35 @@
+@inject SalesService Sales
+@inject NavigationManager Navigation
+@inject DocumentActionService BusinessActions
+<DocumentFlow State="DocumentProgressState.Order(Order)" Target='new("order",Order.Id)' Version="Order.Version" Disabled="@(busy||Disabled||HasUnsavedChanges?.Invoke()==true)" HandledActions="review,confirm,close,cancel" BusinessActionSelected="SelectFlowAction" Changed="Changed" EditableChanged="EditableChanged" HasSecondary="HasOtherActions" HistoryRequested="HistoryRequested"><Actions>@Primary</Actions><Secondary>@Secondary</Secondary></DocumentFlow>
+@if(Order.Status is "closed" or "cancelled"){
+<section class="panel"><div class="panel-body"><h2>@T[SalesUi.State(Order.Status)]</h2><p>@Order.EndedAt?.ToLocalTime().ToString("yyyy-MM-dd HH:mm") · @T["单号与历史记录保留。"]</p>@if(Order.EndReason is not null){<p class="preserve-lines">@Order.EndReason</p>}@if(Order.Status=="closed"){<p class="muted">@T["操作人已确认核对收款、验收和线下待办；此记录不替代财务收款凭证。"]</p>}</div></section>
+}
+<Feedback Error="@(pending.Length==0?error:null)" Success="@success" Busy="@(busy&&pending.Length==0)"/>
+@if(pending.Length>0){<DocumentActionDialog Title='@(pending=="cancel"?"取消销售订单":"关闭销售订单")' Error="@error" Busy="@(busy||Disabled)" Closed="CloseAction">
+<p>@T[pending=="cancel"?"取消后保留编号和成交内容；待发货单、未签合同需分别取消。有有效发货或已签合同时不能取消。":"全部交付签收后可关闭。系统检查发货和合同状态；请另行核对收款、验收及线下待办。"]</p>
+@if(blockers.Count>0){<div class="action-guidance" role="status"><strong>@T["当前还有待办事项"]</strong><ul>@foreach(var text in blockers){<li>@T[text]</li>}</ul><div class="actions"><button type="button" class="button" disabled="@busy" @onclick="OpenDelivery">@T["查看交付与发货"]</button>@if(Actor.Has("contract.view")){<a class="button" href="@DocumentNavigation.Link($"contracts?order={Order.Id}",Navigation.ToBaseRelativePath(Navigation.Uri))">@T["查看关联合同"]</a>}<button type="button" class="button" disabled="@busy" @onclick="OpenActivity">@T["查看协作待办"]</button><button class="button" disabled="@busy" @onclick="RefreshChecks">@T["重新检查"]</button></div></div>}
+<label>@T[pending=="cancel"?"取消原因":"关闭说明"]<textarea aria-label='@T["订单结束说明"]' @bind="reason" maxlength="1000"/></label>
+@if(pending=="close"){<label class="check"><input type="checkbox" @bind="completionChecked"/>@T["已核对收款、验收与线下待办，没有未结事项"]</label>}
+<div class="actions"><button class="button" disabled="@busy" @onclick="CloseAction">@T["返回"]</button><button class="button primary" disabled="@(busy||Disabled||blockers.Count>0)" @onclick="Commit">@T[pending=="cancel"?"确认取消订单":"确认关闭订单"]</button></div>
+</DocumentActionDialog>}
+@code{
+DocumentFlowAvailableAction? flowAction;
+[Parameter]public EventCallback<DocumentFlowAvailableAction> BusinessActionSelected{get;set;}
+[Parameter]public EventCallback HistoryRequested{get;set;}
+[Parameter]public EventCallback DeliveryRequested{get;set;}
+async Task OpenDelivery(){pending="";await DeliveryRequested.InvokeAsync();}
+async Task OpenActivity(){pending="";await HistoryRequested.InvokeAsync();}
+[Parameter]public EventCallback<bool> EditableChanged{get;set;}
+async Task SelectFlowAction(DocumentFlowAvailableAction action){flowAction=action;if(action.Code is "close" or "cancel")await Begin(action.Code);else await BusinessActionSelected.InvokeAsync(action);}
+
+ [Parameter,EditorRequired]public SalesDocument Order{get;set;}=default!;[Parameter,EditorRequired]public Actor Actor{get;set;}=default!;[Parameter]public bool Disabled{get;set;}[Parameter]public Func<bool>? HasUnsavedChanges{get;set;}[Parameter]public EventCallback Changed{get;set;}
+ [Parameter]public RenderFragment? Primary{get;set;}[Parameter]public RenderFragment? Secondary{get;set;}[Parameter]public bool HasOtherActions{get;set;}
+ void CloseAction(){if(busy||Disabled)return;pending="";error=null;}
+ string pending="",reason="";string? error,success;bool busy,completionChecked;Guid key,loadedId;long loadedVersion;IReadOnlyList<string> blockers=[];
+ bool Can(string p)=>Actor.Can(p,Order.Access)&&Order.Gross.HasValue;
+ protected override void OnParametersSet(){if(loadedId!=Order.Id)success=null;if(loadedId!=Order.Id||loadedVersion!=Order.Version){pending="";error=null;loadedId=Order.Id;loadedVersion=Order.Version;}}
+ async Task Begin(string action){error=success=null;if(HasUnsavedChanges?.Invoke()==true){error="交付资料尚未保存，请先保存再办理。";return;}pending=action;reason="";completionChecked=false;key=Guid.NewGuid();await RefreshChecks();}
+ async Task RefreshChecks(){busy=true;error=null;try{blockers=await Sales.OrderEndBlockersAsync(Order.Id,pending);}catch(RuleViolation ex){error=ex.Message;blockers=["当前无法办理，请刷新订单后重试。"];}finally{busy=false;}}
+ async Task Commit(){if(busy||Disabled)return;busy=true;error=success=null;try{if(HasUnsavedChanges?.Invoke()==true)throw new RuleViolation("交付资料尚未保存。");var action=pending;await BusinessActions.ExecuteAsync(new("order",Order.Id,Order.Version,key,flowAction?.Key??action,reason){DefinitionId=flowAction?.DefinitionId,FlowVersion=flowAction?.FlowVersion,Checked=completionChecked});pending="";await Changed.InvokeAsync();success=action=="cancel"?"订单已取消，历史记录保留":"订单已关闭";}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}}
+}

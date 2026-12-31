@@ -1,0 +1,11 @@
+@if(Payments.Count==0){<p>—</p>}else{
+ <ol class="payment-plan-summary">
+ @foreach(var payment in Payments.OrderBy(p=>p.Position)){
+  <li><strong>@payment.Label</strong>
+   <p>@T["付款金额"]：@SalesUi.Money(payment.Amount) · @T["付款比例"]：@(payment.Percentage is {} percentage?percentage.ToString("0.############################",System.Globalization.CultureInfo.InvariantCulture)+"%":"—")</p>
+   <p>@T["触发条件"]：@T[payment.Trigger] · @T["到期日"]：@(payment.DueDate?.ToString("yyyy-MM-dd")??"—")</p>
+  </li>
+ }
+ </ol>
+}
+@code{[Parameter,EditorRequired]public IReadOnlyList<PaymentMilestone> Payments{get;set;}=[];}

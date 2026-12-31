@@ -1,0 +1,11 @@
+@ChildContent
+@code{
+ [Parameter]public RenderFragment? ChildContent{get;set;}
+ [Parameter]public Func<Task>? AfterRefresh{get;set;}
+ bool refreshed,disposed;
+ // Streaming invalidates only this reply, not the page and every historical reply.
+ public void Refresh(){if(disposed)return;refreshed=true;StateHasChanged();}
+ protected override async Task OnAfterRenderAsync(bool firstRender)
+ {if(refreshed){refreshed=false;if(AfterRefresh is not null)await AfterRefresh();}}
+ public override void Dispose(){disposed=true;base.Dispose();}
+}

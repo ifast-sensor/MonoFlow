@@ -1,0 +1,96 @@
+@page "/knowledge/new"
+@page "/knowledge/{Id:guid}"
+@attribute [Authorize]
+@inject KnowledgeService Service
+@inject WorkspaceService Workspace
+@inject NavigationManager Navigation
+@inject OperationNotices Notices
+@using System.Text.Json
+<PageTitle>@T["知识资料"]</PageTitle>
+<div class="knowledge-detail">
+<div class="heading"><div><h1>@(doc?.Title??T["上传资料"])</h1><p>@T["保留原件与版本，按权限访问"]</p></div><a class="button" href="knowledge">@T["返回列表"]</a></div><Feedback Error="@(pending.Length==0&&!scopeOpen?error:null)" Success="@success" Busy="@(busy&&pending.Length==0&&!scopeOpen)"/>
+@if(ready){
+@if(doc is not null){<section class="panel"><div class="panel-head"><h2>@T["资料信息"]</h2><button class="button" disabled="@busy" @onclick="Refresh">@T["刷新处理状态"]</button></div><div class="panel-body"><dl class="knowledge-facts"><div><dt>@T["所有者"]</dt><dd>@doc.OwnerName</dd></div><div><dt>@T["使用范围"]</dt><dd>@T[KnowledgeUi.Visibility(doc.Visibility)]</dd></div><div><dt>@T["当前版本"]</dt><dd>@($"V{doc.Revision}") · @T[KnowledgeUi.Status(doc.Status,doc.IndexStatus,doc.ErrorCode)]</dd></div>@if(doc.Visibility=="customer"){<div><dt>@T["客户发布版本"]</dt><dd>@(doc.PublishedRevision.HasValue?$"V{doc.PublishedRevision}":T["尚未发布"])</dd></div>}</dl>
+<div class="knowledge-scope">
+ <span class="knowledge-scope-label">@T["适用范围"]</span>
+ <div class="knowledge-models">@if(doc.ScopeKind=="products"&&doc.Products.Count>0){@foreach(var model in doc.Products){<a class="button" href="products/@model.Id">@model.Code · @model.Name</a>}}else{<span>@T[doc.ScopeKind=="general"?"通用资料":doc.ScopeKind=="products"?"关联型号":"待归类"]</span>}</div>
+ @if(CanWrite){<button type="button" class="button" disabled="@busy" @onclick="OpenScope">@T["调整适用范围"]</button>}
+</div>
+@if(doc.Visibility=="customer"){<p class="muted">@T["客户只可访问已发布版本；新上传版本不会自动发布。"]</p>@if(doc.PublishedVersionId.HasValue&&doc.PublishedVersionId!=doc.LatestVersionId){<p class="muted">@T["最新版本尚未向客户发布。"]</p>}}@if(doc.Status is "queued" or "extracting" or "failed" or "cancelled"&&doc.ProgressTotal>0){<p role="status">@T["已保存处理进度"]：@doc.ProgressPage / @doc.ProgressTotal</p>@if(doc.Status=="queued"){<p class="muted">@T["等待继续处理，已完成页面会保留。"]</p>}@if(doc.Status is "failed" or "cancelled"){<p class="muted">@T["重试会保留已通过检查的页面，并重新排队；识别规则变更时会重新处理。"]</p>}}@if(doc.ActiveVersionId.HasValue&&doc.ActiveVersionId!=doc.LatestVersionId){<p class="muted">@T["新版本尚未就绪，检索继续使用上一个有效版本。"]</p>}@if(doc.IndexStatus=="failed"){<p class="error">@T["分块索引失败，原件和旧有效版本保留；可重试索引或上传整理后的新版本。"]</p>}@if(CanWrite){<div class="actions">@if(doc.Status=="extracted"||doc.ErrorCode=="ocr_review"){<a class="button" href="knowledge/@doc.Id/correct">@T["在线校对正文"]</a>}<button class="button" disabled="@busy" @onclick='()=>OpenAccess("visibility")'>@T["调整使用范围"]</button>@if(actor?.Has("knowledge.publish")==true){<button class="button" disabled="@(busy||!versions.Any(v=>v.Status=="extracted"&&v.IndexStatus=="ready"))" @onclick='()=>OpenAccess("publish")'>@T[doc.PublishedVersionId.HasValue?"更新客户发布":"发布给客户"]</button>@if(doc.PublishedVersionId.HasValue){<button class="button" disabled="@busy" @onclick='()=>OpenAccess("withdraw")'>@T["撤回客户发布"]</button>}}@if(doc.Status is "queued" or "extracting"||doc.IndexStatus is "queued" or "indexing"){<button class="button" disabled="@busy" @onclick='()=>Act("cancel")'>@T["取消处理"]</button>}@if(doc.IndexStatus is "failed" or "cancelled"&&doc.Status=="extracted"){<button class="button" disabled="@busy" @onclick='()=>Act("index-retry")'>@T["重试索引"]</button>}@if(doc.Status is "failed" or "cancelled"){<button class="button" disabled="@busy" @onclick='()=>Act("retry")'>@T["重试提取"]</button>}@if(actor?.Has("knowledge.remove")==true){<button class="button danger" disabled="@busy" @onclick='()=>pending="remove"'>@T["移除资料"]</button>}</div>}
+@if(pending is "visibility" or "publish"){<EditDrawer Title="@(pending=="visibility"?"调整使用范围":"发布给客户")" Busy="busy" HasUnsavedChanges="()=>AccessFingerprint()!=accessBaseline" Closed='()=>pending=""' Submit="Confirm" SaveLabel="确认操作"><ChildContent><Feedback Error="@error"/>
+@if(pending=="visibility"){<label>@T["使用范围"]<KnowledgeVisibilitySelect Label='@T["使用范围"]' @bind-Value="targetVisibility" Disabled="busy"/></label><p class="muted">@T["仅自己：只有所有者可见。内部共享：同事可读历史版本。客户可用须另行发布，收窄范围会撤回客户访问。"]</p>}
+else if(pending=="publish"){<label>@T["客户发布版本"]<select @bind="publishVersion" disabled="@busy">@foreach(var v in versions.Where(v=>v.Status=="extracted"&&v.IndexStatus=="ready"&&v.ErrorCode=="")){<option value="@v.Id">@($"V{v.Revision} · {v.Name}")</option>}</select></label><p class="muted">@T["确认后，授权客户可读取、检索和下载此版本。后续新版本仍需重新确认发布。"]</p>}</ChildContent></EditDrawer>}
+else if(pending.Length>0){<DocumentActionDialog Title="@(pending=="remove"?"移除资料":"撤回客户发布")" Error="@error" Busy="busy" Closed='()=>pending=""'><p>@T[pending=="remove"?"移除后所有版本立即停止访问，原件按留存规则保留。":"撤回后，客户立即失去资料和引用的访问权限；内部资料保留。"]</p>@if(pending=="remove"){<label>@T["移除原因"]<input @bind="reason" maxlength="500" @bind:event="oninput"/></label>}<div class="actions"><button type="button" class="button" disabled="@busy" @onclick='()=>pending=""'>@T["取消"]</button><button type="button" class="button primary" disabled="@busy" @onclick="Confirm">@T["确认操作"]</button></div></DocumentActionDialog>}
+
+</div></section>}
+@if(doc is not null&&scopeOpen){<EditDrawer Title="适用范围与关联型号" Busy="busy" HasUnsavedChanges="()=>ScopeFingerprint()!=scopeBaseline" Closed="()=>scopeOpen=false" Submit="SaveScope" SaveLabel="保存适用范围"><ChildContent><Feedback Error="@error"/><fieldset disabled="@busy"><label>@T["资料适用范围"]<select @bind="scopeKind"><option value="unassigned">@T["待归类"]</option><option value="general">@T["通用资料"]</option><option value="products">@T["关联型号"]</option></select></label>@if(scopeKind=="products"&&actor?.Has("product.view")==true){<div class="actions"><input aria-label='@T["查找型号"]' @bind="productSearch" maxlength="100" placeholder='@T["型号编码或名称"]' @bind:event="oninput"/><button class="button" @onclick="FindProducts">@T["查找型号"]</button></div><div class="actions">@foreach(var model in productOptions){<button class="button" @onclick="()=>AddProduct(model)">@model.Code · @model.Name +</button>}</div>@foreach(var model in scopeProducts){<p>@model.Code · @model.Name <button class="button" @onclick="()=>scopeProducts.Remove(model)">@T["移除"]</button></p>}}
+<p class="muted">@T["关联型号不改变权限；待归类不等于通用资料，适用型号须核对原文。"]</p></fieldset></ChildContent></EditDrawer>}
+
+@if(doc is null){<section class="panel"><div class="panel-head"><h2>@T["上传资料"]</h2></div><div class="panel-body"><KnowledgeFileUpload Uploaded="UploadCompleted"/></div></section>}
+
+@if(uploadOpen&&doc is not null){<EditDrawer Title="上传新版本" IsBusy="()=>uploader?.Busy==true" HasUnsavedChanges="()=>uploader?.Dirty==true" Closed="()=>uploadOpen=false"><ChildContent><KnowledgeFileUpload @ref="uploader" Document="doc" Uploaded="UploadCompleted"/></ChildContent></EditDrawer>}
+
+@if(doc is not null){<section class="panel knowledge-versions"><div class="panel-head"><h2>@T["原件版本"]</h2>@if(CanWrite&&actor?.Has("knowledge.remove")==true){<button type="button" class="button" disabled="@busy" @onclick="PreviewCleanup">@T["清理历史版本"]</button>}@if(CanWrite){<button type="button" class="button" disabled="@busy" @onclick="()=>uploadOpen=true">@T["上传新版本"]</button>}</div><div class="table-wrap"><table><thead><tr><th>@T["版本"]</th><th>@T["文件名"]</th><th>@T["处理状态"]</th><th></th></tr></thead><tbody>@foreach(var v in versions){<tr><td>@($"V{v.Revision}")</td><td class="text-cell">@v.Name<small>@((v.Size/1024m).ToString("0.0")) KB</small></td><td class="version-status">@T[KnowledgeUi.Status(v.Status,v.IndexStatus,v.ErrorCode)]<small>@T["尝试次数"]：@v.Attempts</small></td><td><div class="actions">@if(KnowledgeUi.PreviewKind(v.Name).Length>0){<button type="button" class="button" @onclick="()=>OpenPreview(v.Id)">@T["预览原件"]</button>} <button class="button" disabled="@busy" @onclick="()=>SelectVersion(v.Id)">@T["查看提取内容"]</button> <FileDownload Url="@($"files/knowledge/{v.Id}")" Label="下载原件"/></div></td></tr>}</tbody></table></div></section>}
+@if(cleanup is not null){<DocumentActionDialog Title="清理历史版本" Error="@error" Busy="busy" Closed="()=>cleanup=null">
+<p>@T["仅清理选中的历史原件及提取内容，保留版本记录。最新、当前检索和客户发布版本不受影响。"]</p>
+@foreach(var item in cleanup.Items){<label class="check"><input type="checkbox" checked="@cleanupIds.Contains(item.Version.Id)" disabled="@(busy||!item.CanRemove)" @onchange="e=>ChooseCleanup(item.Version.Id,e)"/>@($"V{item.Version.Revision}") · @item.Version.Name <small>@T[item.CanRemove?"可清理":item.RetainReason]</small></label>}
+<p class="muted">@T["清理后无法恢复；其他资料仍引用的文件不会删除，释放空间由文件回收任务延后完成。"]</p>
+<div class="actions"><button class="button" disabled="@busy" @onclick="()=>cleanup=null">@T["取消"]</button><button class="button danger" disabled="@(busy||cleanupIds.Count==0)" @onclick="CleanVersions">@T.Format("确认清理 {0} 项",cleanupIds.Count)</button></div>
+</DocumentActionDialog>}
+@if(preview is not null){<KnowledgeFilePreview @key="preview.Id" Version="preview" Closed="ClosePreview"/>}
+@if(selected is not null){var sections=Sections;
+<section class="panel knowledge-content @(showLocations?"show-locations":"")">
+ <div class="panel-head"><h2>@T["提取内容"] · @($"V{selected.Revision}")</h2><div class="actions">
+  @if(sections.Count>0){<button type="button" class="button" aria-pressed="@(showLocations?"true":"false")" @onclick="()=>showLocations=!showLocations">@T[showLocations?"隐藏定位信息":"显示定位信息"]</button>}
+  @if(KnowledgeUi.PreviewKind(selected.Name).Length>0){<button type="button" class="button" @onclick="()=>OpenPreview(selected.Id)">@T["预览原件"]</button>}
+  <span class="tag">@T[KnowledgeUi.Status(selected.Status,selected.IndexStatus,selected.ErrorCode)]</span>
+ </div></div>
+ <div class="panel-body">
+  <div class="knowledge-meta"><KnowledgeOriginView Origin="@Origin"/><details><summary>@T["内容校验信息"]</summary><p class="knowledge-hash">SHA256 · @selected.Sha256</p>@if(selected.Status=="extracted"){<p>@T["索引完成即可关键词检索，向量逐步生成；实际方式见查询结果。"]</p>}</details></div>
+  @if(selected.Status=="failed"){<p class="error">@T[KnowledgeUi.Error(selected.ErrorCode)]</p>}
+  @if(selected.Status=="extracted"&&selected.ErrorCode=="ocr_review"){<p class="warning">@T["部分页面待校对；已提取的正文已可检索，待校对页暂不参与检索。"]</p>}
+  @if(IsPdf(selected.Name)){<p class="muted">@T["图示、表格线与表单只在原件预览中核对；正文按文字层提取，图示内容不参与检索。"]</p>}
+  @if(selected.Status=="extracted"||selected.ErrorCode=="ocr_review"){
+   @foreach(var section in sections){<article class="knowledge-section">
+    @if(showLocations){<small class="knowledge-location">@section.Location</small>}
+    <div class="knowledge-section-body">
+     @if(section.Ocr is {} o){<p><span class="tag">@T[o.NeedsReview?"OCR 待校对":"OCR 文字"]</span> · @T["旋转角度"] @o.Rotation°</p>
+      @if(o.NeedsReview){<p class="error">@T[o.Reason=="native_mismatch"?"识别结果未完整覆盖原有文字":o.Reason=="insufficient_text"?"可识别文字过少":o.Reason=="low_confidence"?"识别置信度不足":"版式需要人工校对"]</p>}
+      <details><summary>@T["识别位置与置信度"]</summary><p class="muted">@T["置信度仅用于提示，不代表内容已经人工确认。位置基于旋转后的页面像素。"]</p><p>@o.Width × @o.Height</p>@foreach(var line in o.Lines){<p>@line.Text <small>@line.Confidence.ToString("P0") · (@line.Left, @line.Top)–(@line.Right, @line.Bottom)</small></p>}</details>
+     }
+     <pre>@Body(section.Text)</pre>
+    </div>
+   </article>}
+  }else if(selected.Status is "queued" or "extracting"){<p>@T["后台正在处理；刷新可查看最新状态。"]</p>}
+ </div>
+</section>}
+}
+</div>
+@code{
+ [Parameter]public Guid? Id{get;set;}Actor? actor;KnowledgeDocument? doc;KnowledgeVersion? selected;IReadOnlyList<KnowledgeVersion> versions=[];string pending="",reason="";string? error,success;bool busy,ready,showLocations;bool CanWrite=>doc is not null&&doc.OwnerId==actor?.Id&&actor.Has("knowledge.write");IReadOnlyList<KnowledgeSection> Sections=>selected is null?[]:JsonSerializer.Deserialize<List<KnowledgeSection>>(selected.SectionsJson)??[];
+ KnowledgeVersion? preview;
+ static bool IsPdf(string name)=>KnowledgeUi.PreviewKind(name)=="pdf";
+ void OpenPreview(Guid id)=>preview=versions.Single(v=>v.Id==id);
+ void ClosePreview()=>preview=null;
+ KnowledgeOrigin? Origin=>selected is null||selected.OriginJson=="{}"?null:JsonSerializer.Deserialize<KnowledgeOrigin>(selected.OriginJson);
+ // 提取内容是核对原文用的，不是排版：原件里的连续空行按一行读，段与段仍然分开，但不再出现整屏空隙。
+ static string Body(string text){var kept=new List<string>();var blank=false;foreach(var line in (text??"").Replace("\r\n","\n").Split('\n')){if(line.Trim().Length==0){if(kept.Count>0&&!blank){kept.Add("");blank=true;}continue;}blank=false;kept.Add(line);}return string.Join('\n',kept);}
+ protected override async Task OnParametersSetAsync(){pending="";await Load();}
+ bool scopeOpen,uploadOpen;KnowledgeFileUpload? uploader;string scopeBaseline="",accessBaseline="";string ScopeFingerprint()=>JsonSerializer.Serialize(new{scopeKind,Products=scopeProducts.Select(p=>p.Id).Order()});string AccessFingerprint()=>JsonSerializer.Serialize(new{targetVisibility,publishVersion});void OpenScope(){scopeKind=doc!.ScopeKind;scopeProducts=doc.Products.ToList();productOptions=[];productSearch="";scopeBaseline=ScopeFingerprint();scopeOpen=true;error=null;}
+ string scopeKind="unassigned",productSearch="";List<KnowledgeProduct> scopeProducts=[];IReadOnlyList<Product> productOptions=[];
+ async Task Load(){ClosePreview();error=null;try{actor=await Workspace.MeAsync();actor.Require("knowledge.view");if(Id.HasValue){doc=await Service.GetAsync(Id.Value);scopeKind=doc.ScopeKind;scopeProducts=doc.Products.ToList();versions=await Service.VersionsAsync(Id.Value);selected=await Service.VersionAsync(doc.LatestVersionId);}else{actor.Require("knowledge.write");doc=null;selected=null;versions=[];}ready=true;}catch(RuleViolation ex){error=ex.Message;ready=false;doc=null;selected=null;versions=[];}}
+ async Task Refresh(){busy=true;try{await Load();}finally{busy=false;}}
+ async Task UploadCompleted(IReadOnlyList<Guid> ids){if(Id.HasValue)await Load();else Notices.Show(T.Format("已提交 {0} 个文件，后台正在处理正文。",ids.Count));}
+ async Task SelectVersion(Guid id){busy=true;try{selected=await Service.VersionAsync(id);error=null;}catch(RuleViolation ex){error=ex.Message;selected=null;ready=false;ClosePreview();}finally{busy=false;}}
+ async Task FindProducts(){try{productOptions=(await Workspace.ProductPageAsync(new(){Search=productSearch,PageSize=20})).Items;}catch(RuleViolation ex){error=ex.Message;}}
+ void AddProduct(Product p){if(scopeProducts.Count<20&&!scopeProducts.Any(x=>x.Id==p.Id))scopeProducts.Add(new(p.Id,p.Code,p.Name));}
+ async Task SaveScope(){if(doc is null||busy)return;busy=true;error=success=null;try{await Service.SetScopeAsync(new(doc.Id,doc.Version,Guid.NewGuid(),scopeKind,scopeKind=="products"?scopeProducts.Select(p=>p.Id).ToArray():[]));scopeOpen=false;await Load();success="资料适用范围已保存。";}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}}
+ string targetVisibility="private";Guid publishVersion,accessKey;
+ void OpenAccess(string action){pending=action;targetVisibility=doc!.Visibility;publishVersion=doc.ActiveVersionId??versions.FirstOrDefault(v=>v.Status=="extracted"&&v.IndexStatus=="ready")?.Id??Guid.Empty;accessKey=Guid.NewGuid();accessBaseline=AccessFingerprint();error=null;}
+ async Task Confirm(){if(pending=="remove"){await Act(pending);return;}if(doc is null||busy)return;busy=true;error=success=null;try{var cmd=new KnowledgeAccessChange(doc.Id,doc.Version,accessKey,pending,targetVisibility,publishVersion);await (pending switch{"publish"=>Service.PublishAsync(cmd),"withdraw"=>Service.WithdrawAsync(cmd),_=>Service.SetVisibilityAsync(cmd)});pending="";await Load();success="资料使用范围与客户发布设置已保存。";}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}}
+ async Task Act(string action){if(doc is null||busy)return;busy=true;error=success=null;try{await Service.ActAsync(new(doc.Id,doc.Version,Guid.NewGuid(),reason),action);pending="";if(action=="remove")Navigation.NavigateTo("knowledge");else await Load();}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}}
+ KnowledgeCleanup? cleanup;HashSet<Guid> cleanupIds=[];Guid cleanupKey;
+ async Task PreviewCleanup(){if(doc is null||busy)return;busy=true;error=null;try{cleanup=await Service.PreviewCleanupAsync(doc.Id);cleanupIds=[];cleanupKey=Guid.NewGuid();}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}}
+ void ChooseCleanup(Guid id,ChangeEventArgs e){if(e.Value is true)cleanupIds.Add(id);else cleanupIds.Remove(id);cleanupKey=Guid.NewGuid();}
+ async Task CleanVersions(){if(cleanup is null||busy||cleanupIds.Count==0)return;busy=true;error=null;try{await Service.CleanupAsync(new(cleanup.Id,cleanup.Version,cleanupIds.Order().ToArray(),cleanupKey));cleanup=null;await Load();success="历史版本已清理。";}catch(RuleViolation ex){error=ex.Message;cleanup=null;}finally{busy=false;}}
+}

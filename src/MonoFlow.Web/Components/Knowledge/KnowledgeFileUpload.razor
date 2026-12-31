@@ -1,0 +1,106 @@
+@inject KnowledgeService Service
+<Feedback Error="@error" Success="@success"/>
+@if(!Updating)
+{
+ <label class="upload-default">@T["新文件默认共享范围"]<KnowledgeVisibilitySelect Label='@T["新文件默认共享范围"]' @bind-Value="defaultVisibility" Disabled="Busy"/></label>
+}
+<label class="knowledge-drop-zone @(dragging?"dragging":"") @(Busy?"is-busy":"")" @ondragenter="()=>dragging=true" @ondragleave="()=>dragging=false" @ondrop="()=>dragging=false">
+ <InputFile @key="fileInputKey" OnChange="SelectFiles" disabled="@Busy" multiple="@(!Updating)" accept=".pdf,.png,.jpg,.jpeg,.txt,.md,.docx,.xlsx" aria-label='@T["选择或拖入资料文件"]'/>
+ <span class="upload-symbol" aria-hidden="true">↑</span><strong>@T[selecting?"正在接收文件…":"点击选择文件，或拖到这里"]</strong>
+ <span>@T[Updating?"更新版本每次选择一个文件，单文件最多 50 MB。":"支持多文件上传，一次最多 20 个，每个最多 50 MB。"]</span>
+ <small>PDF · PNG/JPG · DOCX/XLSX · TXT/MD</small><small>@T["图片自动优化，仅保存处理后的清晰版本。"]</small>
+</label>
+@if(queue.Count>0)
+{
+ <div class="upload-queue" aria-label='@T["文件上传队列"]'>
+  @foreach(var item in queue)
+  {
+   <div class="upload-item" @key="item.Id">
+    <div class="upload-file-info"><strong title="@item.Name">@item.Name</strong><small>@Bytes(item.Size)</small><input aria-label='@T.Format("资料 {0} 的标题",item.Name)' @bind="item.Title" @bind:event="oninput" maxlength="180" disabled="@(Busy||item.State=="submitted"||item.Command is not null)"/></div>
+    <div class="upload-item-state" role="status">
+     <span>@(item.State=="submitted"&&item.Processed is {} processed?T[KnowledgeUi.Status(processed.Status,processed.IndexStatus,processed.ErrorCode)]:T[item.State switch{"receiving"=>"正在上传","queued"=>"已上传 · 待提交","saving"=>"正在提交","submitted"=>"已提交后台处理","cancelled"=>"上传已取消",_=>"上传失败"}])</span>
+     @if(item.State=="receiving"){<progress max="100" value="@item.Percent" aria-label='@T.Format("文件 {0} 的上传进度",item.Name)'></progress><small>@item.Percent%</small>}
+     @if(item.State=="saving"){<progress aria-label='@T["正在提交资料"]'></progress>}
+     @if(item.Processed is {ProgressTotal:>0} status&&KnowledgeUi.Processing(status)){<small>@T.Format("已处理 {0} / {1} 页",status.ProgressPage,status.ProgressTotal)</small>}
+     @if(item.ResultId is Guid result){<a class="text-link" href="knowledge/@result">@T["查看资料"]</a>}
+     @if(item.Error.Length>0){<small class="error-text">@item.Error</small>}
+    </div>
+    @if(!Updating){<KnowledgeVisibilitySelect Label='@T.Format("资料 {0} 的共享范围",item.Name)' @bind-Value="item.Visibility" Disabled='@(Busy||item.State=="submitted"||item.Command is not null)'/>}
+    @if(!Busy){<button type="button" class="text-button upload-remove" aria-label='@T.Format("移除文件 {0}",item.Name)' @onclick="()=>Remove(item)">×</button>}
+   </div>
+  }
+ </div>
+ <div class="upload-summary"><span>@T.Format("已提交 {0} / {1} 个文件",queue.Count(i=>i.State=="submitted"),queue.Count)</span>@if(Busy){<button type="button" class="button" @onclick="Stop">@T[selecting?"停止上传":"停止后续提交"]</button>}else{<button type="button" class="button" @onclick="Clear">@T["清空队列"]</button>}</div>
+}
+<p class="muted upload-note">@T[Updating?"新版本保留现有使用范围和型号关联；客户发布版本保持不变，需另行确认更新。":"内部共享允许有查看权限的同事读取原件与历史版本；客户可用还须确认发布版本。"]</p>
+@if(ProductId.HasValue&&!Updating){<p class="muted upload-note">@T["上传的资料会自动关联当前型号。"]</p>}
+@if(queue.Count>0){<div class="upload-buttons"><button type="button" class="button primary" disabled="@(Busy||!queue.Any(CanSubmit))" @onclick="Submit">@(Busy?T["正在处理…"]:T.Format(queue.Any(i=>i.State=="failed"&&i.File is not null)?"提交或重试（{0}）":"开始处理（{0}）",queue.Count(CanSubmit)))</button></div>}
+@code {
+ [Parameter]public Guid? ProductId{get;set;}
+ [Parameter]public KnowledgeDocument? Document{get;set;}
+ [Parameter]public EventCallback<IReadOnlyList<Guid>> Uploaded{get;set;}
+ public bool Busy=>selecting||submitting;
+ public bool Dirty=>queue.Any(i=>i.State!="submitted");
+ bool Updating=>Document is not null;
+ sealed class UploadItem(string name,long size,string visibility,string title){public Guid Id{get;}=Guid.NewGuid();public Guid Key{get;}=Guid.NewGuid();public string Name{get;}=name;public long Size{get;}=size;public string Title{get;set;}=title;public string Visibility{get;set;}=visibility;public int Percent{get;set;}public string State{get;set;}="receiving";public string Error{get;set;}="";public StagedUploadFile? File{get;set;}public KnowledgeUpload? Command{get;set;}public Guid? ResultId{get;set;}public KnowledgeDocument? Processed{get;set;}public bool PollStopped{get;set;}}
+ readonly List<UploadItem> queue=[];bool selecting,submitting,dragging,stopRequested,disposed;string defaultVisibility="private";string? error,success;Guid fileInputKey=Guid.NewGuid();CancellationTokenSource? receiving;CancellationTokenSource polling=new();
+ protected override Task OnAfterRenderAsync(bool firstRender){if(firstRender)_=Poll(polling.Token);return Task.CompletedTask;}
+ static bool CanSubmit(UploadItem i)=>i.File is not null&&(i.State is "queued" or "failed")&&!string.IsNullOrWhiteSpace(i.Title);
+ static string Bytes(long size)=>size>=1048576?$"{size/1048576m:0.0} MB":$"{size/1024m:0.0} KB";
+ async Task SelectFiles(InputFileChangeEventArgs args)
+ {
+  if(Busy)return;error=success=null;dragging=false;selecting=true;receiving=new();var token=receiving.Token;
+  try
+  {
+   var files=args.GetMultipleFiles(Updating?1:20);
+   if(Updating)ClearFiles();
+   if(queue.Count+files.Count>20)throw new RuleViolation("上传队列最多保留 20 个文件，请先移除或清空队列。");
+   foreach(var browserFile in files)
+   {
+    if(token.IsCancellationRequested)break;
+    var item=new UploadItem(browserFile.Name,browserFile.Size,defaultVisibility,Document?.Title??Path.GetFileNameWithoutExtension(browserFile.Name));queue.Add(item);await InvokeAsync(StateHasChanged);
+    try
+    {
+     if(browserFile.Size<=0||browserFile.Size>FileUploadLimits.MaximumBytes)throw new RuleViolation("请选择非空且不超过 50 MB 的知识文件。");
+     await using var stream=browserFile.OpenReadStream(FileUploadLimits.MaximumBytes,token);var lastProgress=DateTime.UtcNow;
+     item.File=await FileUploadStaging.StageAsync(browserFile.Name,browserFile.Size,stream,async received=>{item.Percent=(int)(received*100/browserFile.Size);if(DateTime.UtcNow-lastProgress>=TimeSpan.FromMilliseconds(120)||received==browserFile.Size){lastProgress=DateTime.UtcNow;await InvokeAsync(StateHasChanged);}},token);
+     if(queue.Any(i=>i!=item&&i.File?.Sha256==item.File.Sha256)){FileUploadStaging.Delete(item.File);queue.Remove(item);success=T["重复文件已跳过。"];}
+     else{item.State="queued";item.Percent=100;}
+    }
+    catch(OperationCanceledException)when(token.IsCancellationRequested){item.State="cancelled";FileUploadStaging.Delete(item.File);item.File=null;}
+    catch(Exception ex)when(ex is RuleViolation or IOException or InvalidOperationException){item.State="failed";item.Error=ex is RuleViolation?T[ex.Message]:T["文件读取失败或超过大小上限。"];}
+    await InvokeAsync(StateHasChanged);
+   }
+  }
+  catch(InvalidOperationException){error=T[Updating?"更新版本每次只能选择一个文件。":"一次最多选择 20 个文件。"];}catch(RuleViolation ex){error=T[ex.Message];}
+  finally{selecting=false;receiving.Dispose();receiving=null;fileInputKey=Guid.NewGuid();}
+ }
+ async Task Submit()
+ {
+  if(Busy||!queue.Any(CanSubmit))return;submitting=true;stopRequested=false;error=success=null;var completed=new List<Guid>();
+  try
+  {
+   foreach(var item in queue.Where(CanSubmit).ToArray())
+   {
+    if(stopRequested||disposed)break;item.State="saving";item.Error="";await InvokeAsync(StateHasChanged);
+    try
+    {
+     item.Command??=new KnowledgeUpload(Document?.Id??item.Id,Document?.Version??0,item.Key,item.Title){Visibility=Document?.Visibility??item.Visibility};var cmd=item.Command;
+     Guid id;await using(var stream=new FileStream(item.File!.Path,FileMode.Open,FileAccess.Read,FileShare.Read,65536,FileOptions.Asynchronous)){id=ProductId is Guid product?await Service.UploadForProductAsync(product,cmd,cmd.Visibility,item.Name,stream):await Service.UploadAsync(cmd,item.Name,stream);}
+     item.State="submitted";item.ResultId=id;completed.Add(id);FileUploadStaging.Delete(item.File);item.File=null;
+    }
+    catch(Exception ex){item.State="failed";item.Error=ex is RuleViolation?T[ex.Message]:ex is IOException?T["上传暂存文件已失效，请移除后重新选择。"]:T["资料提交失败，请重试。"];}
+    await InvokeAsync(StateHasChanged);
+   }
+  }
+  finally{submitting=false;}
+  // Notify the parent after resetting Busy so the enclosing drawer can close again.
+  if(completed.Count>0){success=T.Format("已提交 {0} 个文件，后台正在处理正文。",completed.Count);await Uploaded.InvokeAsync(completed);}
+ }
+ void Stop(){if(selecting)receiving?.Cancel();else stopRequested=true;}
+ void Remove(UploadItem item){if(Busy)return;FileUploadStaging.Delete(item.File);queue.Remove(item);}
+ void Clear(){if(Busy)return;ClearFiles();error=success=null;}
+ void ClearFiles(){foreach(var i in queue)FileUploadStaging.Delete(i.File);queue.Clear();}
+ async Task Poll(CancellationToken token){using var timer=new PeriodicTimer(TimeSpan.FromSeconds(5));try{while(await timer.WaitForNextTickAsync(token))await InvokeAsync(async()=>{if(disposed||Busy)return;var items=queue.Where(i=>i.ResultId.HasValue&&!i.PollStopped&&(i.Processed is null||KnowledgeUi.Processing(i.Processed))).ToArray();if(items.Length==0)return;foreach(var item in items){try{item.Processed=await Service.GetAsync(item.ResultId!.Value);}catch(RuleViolation){item.PollStopped=true;item.Error=T["资料已保存，但当前无法读取处理状态。"];}catch(Exception){error=T["自动刷新暂时不可用，请手动刷新。"];break;}}StateHasChanged();});}catch(OperationCanceledException)when(token.IsCancellationRequested){}}
+ public override void Dispose(){disposed=true;stopRequested=true;receiving?.Cancel();polling.Cancel();polling.Dispose();ClearFiles();base.Dispose();}
+}

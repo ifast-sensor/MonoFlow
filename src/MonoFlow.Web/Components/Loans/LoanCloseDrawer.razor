@@ -1,0 +1,28 @@
+@inject LoanService Service
+<EditDrawer Title="@T.Format("结束租借 · {0}",Loan.Number)" Busy="busy" SaveLabel="确认结束租借" SaveDisabled="@(busy||string.IsNullOrWhiteSpace(reason))" HasUnsavedChanges="()=>Fingerprint()!=baseline" Closed="Closed" Submit="Save">
+<ChildContent><Feedback Error="@error"/>
+<fieldset disabled="@busy">
+<p>@T["结束租借后不能再登记归还。未还数量不会自动清零，也不会回补订单或库存。"]</p>
+<div class="table-wrap"><table><thead><tr><th>@T["产品"]</th><th>@T["未还数量"]</th></tr></thead><tbody>
+@foreach(var line in Loan.Lines.Where(x=>x.Outstanding>0).OrderBy(x=>x.Position)){<tr><td class="text-cell"><strong>@line.ProductName</strong><small>@line.ProductCode</small></td><td class="nowrap">@QuantityRules.Format(line.Outstanding) @line.Unit</td></tr>}
+</tbody></table></div>
+<div class="form-grid"><label>@T["结束日期"]<DateInput aria-label='@T["结束日期"]' @bind-Value="date"/></label><label class="wide">@T["结束原因"]<textarea aria-label='@T["结束原因"]' @bind="reason" @bind:event="oninput" maxlength="1000" rows="3"/></label></div>
+</fieldset></ChildContent>
+</EditDrawer>
+@code{
+ [Parameter,EditorRequired]public Loan Loan{get;set;}=default!;
+ [Parameter]public EventCallback<Guid> Saved{get;set;}
+ [Parameter]public EventCallback Closed{get;set;}
+ DateOnly date=BusinessDate.Today;string reason="";string? error;bool busy;string baseline="";
+ protected override void OnInitialized()=>baseline=Fingerprint();
+ string Fingerprint()=>System.Text.Json.JsonSerializer.Serialize(new{date,reason});
+ async Task Save()
+ {
+  if(busy)return;
+  if(string.IsNullOrWhiteSpace(reason)){error="请填写结束原因。";return;}
+  busy=true;error=null;
+  try{var id=await Service.CloseAsync(new(Loan.Id,Loan.Version,Guid.NewGuid(),date,reason));await Saved.InvokeAsync(id);}
+  catch(RuleViolation ex){error=ex.Message;}
+  finally{busy=false;}
+ }
+}

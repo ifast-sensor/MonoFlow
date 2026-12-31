@@ -1,0 +1,26 @@
+<div class="product-tag-editor">
+ <label for="@inputId">@T["标签（选填）"]</label>
+ <div class="tag-input-box">
+  @foreach(var tag in Value){<span class="product-chip" @key="tag"><span title="@tag">@tag</span><button type="button" aria-label="@T.Format("移除标签 {0}",tag)" @onclick="()=>Remove(tag)">×</button></span>}
+  <input id="@inputId" data-product-tag-input value="@text" @oninput="Input" @onblur="CommitOnBlur" placeholder="@T["添加标签…"]" aria-describedby="@(inputId+"-hint")" aria-invalid="@(error is not null)" maxlength="1212" autocomplete="off" />
+  <button class="tag-add" type="button" data-product-tag-add disabled="@string.IsNullOrWhiteSpace(text)" aria-label='@T["添加标签"]' title='@T["添加标签"]' @onclick="CommitOnBlur">+</button>
+ </div>
+ <small id="@(inputId+"-hint")" class="tag-hint">@T["回车添加，支持逗号分隔"] <span>@Value.Length / @ProductTags.MaxCount</span></small>
+ @if(error is not null){<small class="tag-error" role="alert">@T[error]</small>}
+</div>
+@code {
+ [Parameter] public string[] Value { get; set; } = [];
+ [Parameter] public EventCallback<string[]> ValueChanged { get; set; }
+ readonly string inputId="product-tags-"+Guid.NewGuid().ToString("N");
+ string text="";string? error;
+ public bool HasPendingText=>!string.IsNullOrWhiteSpace(text);
+ void Input(ChangeEventArgs e){text=e.Value?.ToString()??"";error=null;}
+ async Task CommitOnBlur()=>await CommitAsync();
+ public async Task<bool> CommitAsync()
+ {
+  if(!HasPendingText)return true;
+  try{var next=ProductTags.Normalize(Value.Concat(ProductTags.Split(text)));text="";error=null;Value=next;await ValueChanged.InvokeAsync(next);return true;}
+  catch(RuleViolation ex){error=ex.Message;StateHasChanged();return false;}
+ }
+ async Task Remove(string tag){Value=Value.Where(v=>!string.Equals(v,tag,StringComparison.OrdinalIgnoreCase)).ToArray();error=null;await ValueChanged.InvokeAsync(Value);}
+}

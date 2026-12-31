@@ -1,0 +1,21 @@
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+<div class="delete-overlay dialog-overlay"><section class="delete-dialog compact-dialog" @ref="dialog" @onkeydown="KeyDown" role="dialog" aria-modal="true" aria-labelledby="@titleId">
+<h2 id="@titleId">@T[Title]</h2>
+@if(!string.IsNullOrEmpty(Subject)){<p class="subject">@Subject</p>}
+<p>@T[Description]</p><CascadingValue Name="FeedbackInline" Value="true"><Feedback Error="@Error"/></CascadingValue>
+<div class="actions"><button type="button" class="button" disabled="@Busy" @onclick="Cancelled">@T["取消"]</button><button type="button" class="button danger" disabled="@Busy" @onclick="Confirmed">@T[Title]</button></div>
+</section></div>
+@code{
+ [Parameter,EditorRequired]public string Title{get;set;}="";
+ [Parameter,EditorRequired]public string Description{get;set;}="";
+ [Parameter]public string? Subject{get;set;}
+ [Parameter]public string? Error{get;set;}
+ [Parameter]public bool Busy{get;set;}
+ [Parameter]public EventCallback Confirmed{get;set;}
+ [Parameter]public EventCallback Cancelled{get;set;}
+ readonly string titleId="delete-title-"+Guid.NewGuid().ToString("N");ElementReference dialog;
+ protected override async Task OnAfterRenderAsync(bool firstRender){if(firstRender)await JS.InvokeVoidAsync("monoDialogs.open",dialog);}
+ Task KeyDown(KeyboardEventArgs e)=>e.Key=="Escape"&&!Busy?Cancelled.InvokeAsync():Task.CompletedTask;
+ public async ValueTask DisposeAsync(){try{await JS.InvokeVoidAsync("monoDialogs.close");}catch(JSDisconnectedException){}base.Dispose();}
+}

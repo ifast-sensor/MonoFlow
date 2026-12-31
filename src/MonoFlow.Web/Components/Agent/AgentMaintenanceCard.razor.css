@@ -1,0 +1,12 @@
+.maintenance-changes{padding:0 16px 16px}
+.change-object+.change-object{border-top:1px solid var(--ui-line,#dce7e9);margin-top:18px;padding-top:14px}
+.change-object h4{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin:8px 0 12px;overflow-wrap:anywhere}
+.change-action{font-size:12px;font-weight:400;color:var(--ui-muted,#66808c)}
+.change-fields{margin:0}
+.change-field{display:grid;grid-template-columns:minmax(100px,1fr) minmax(0,3fr);gap:16px;padding:10px 0;border-top:1px solid var(--ui-line,#dce7e9)}
+.change-field dt{color:var(--ui-muted,#66808c);font-size:12px;overflow-wrap:anywhere}
+.change-field dd{margin:0;display:flex;gap:16px;min-width:0}
+.change-field dd>span{flex:1;min-width:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.change-before{color:var(--ui-muted,#66808c)}
+.change-field small{display:block;font-size:10px;color:var(--ui-muted,#66808c);margin-bottom:4px}
+@media(max-width:600px){.change-field{grid-template-columns:1fr;gap:6px}.change-field dd{gap:12px}.maintenance-changes{padding:0 12px 12px}}

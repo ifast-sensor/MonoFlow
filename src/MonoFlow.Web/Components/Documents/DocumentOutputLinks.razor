@@ -1,0 +1,3 @@
+@if(HasOffice){<a class="button" href="@($"document-outputs/{Id}/preview")" target="_blank" rel="noopener">@T["预览并打印"]</a><FileDownload Url="@($"files/document-outputs/{Id}/office")" Label="@T.Format("下载 {0}",OfficeFileFormat.Label(Format))"/>}
+@if(HasPdf){<FileDownload Url="@($"files/document-outputs/{Id}/pdf")" Label="下载系统版式 PDF"/><a class="button" href="@($"files/document-outputs/{Id}/pdf?preview=true")" target="_blank" rel="noopener">@T["系统版式 PDF ↗"]</a>}
+@code{[Parameter]public Guid Id{get;set;}[Parameter]public string Format{get;set;}="docx";[Parameter]public bool HasOffice{get;set;}[Parameter]public bool HasPdf{get;set;}}

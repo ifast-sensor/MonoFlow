@@ -1,0 +1,12 @@
+.document-guidance { padding-block: 14px; }
+.document-guidance p { margin: 0; color: var(--muted); font-size: 12px; }
+.product-documents td:first-child { min-width: 200px; }
+.product-documents td:first-child a { font-weight: 600; }
+.product-documents td:nth-child(2) { min-width: 180px; }
+.document-actions { display: flex; flex-wrap: wrap; gap: 8px; min-width: 160px; }
+.document-search { margin: 20px 0; }
+.document-search input { flex: 1; min-width: 0; }
+.link-document { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 0; border-bottom: 1px solid var(--line); }
+.link-document > div { min-width: 0; overflow-wrap: anywhere; }
+.link-document small { display: block; color: var(--muted); }
+.link-document button { flex: none; }

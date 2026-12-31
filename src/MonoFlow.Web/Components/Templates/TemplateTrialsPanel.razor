@@ -1,0 +1,69 @@
+@implements IAsyncDisposable
+@inject TemplateTrialService Service
+@inject WorkspaceService Workspace
+@inject IJSRuntime JS
+<section class="panel trials-panel"><div class="panel-head"><h2>@T["试打与发布"]</h2><div class="actions"><button class="button" disabled="@busy" @onclick="Refresh">@T["刷新试打"]</button>@if(!Historical){<button class="button" disabled="@(busy||Disabled||CleanupCount==0)" @onclick="()=>confirmCleanup=true">@T["清理旧样张"]</button><button class="button primary" disabled="@(busy||Disabled||Template.State!="reviewed")" @onclick="Generate">@T["生成三组试打"]</button>}</div></div><div class="panel-body">
+<Feedback Error="@error" Success="@success" Busy="busy"/>
+@if(!Historical&&CleanupDisabledReason is {} cleanupReason){<p class="muted" role="status">@T["清理旧样张"]：@T[cleanupReason]</p>}
+<p class="muted trial-hint">@T["虚构数据试打：选择样张核对版式，分页和字体以下载文件为准。"]</p>
+@if(cancellation is not null){<p role="status">@T["正在处理，请稍候……"]<button class="button" @onclick="()=>cancellation?.Cancel()">@T["取消试打"]</button></p>}
+@if(Template.PublishedId.HasValue){<p class="success">@T["此模板有已发布版本。整理新修订时，原发布版本继续保留。"]</p>@if(canPublish&&!Historical){<button class="button" disabled="@(busy||Disabled)" @onclick="()=>confirmDisable=true">@T["停用已发布版本"]</button>}}
+@if(confirmDisable){<p>@T["停用后保留发布记录及所有试打文件。"]</p><div class="actions"><button class="button" disabled="@busy" @onclick="Disable">@T["确认停用"]</button><button class="button" @onclick="()=>confirmDisable=false">@T["取消"]</button></div>}
+@if(confirmCleanup){<div class="trial-cleanup" role="region" aria-label="@T["清理旧样张"]"><strong>@T.Format("清理 {0} 组旧样张？",CleanupCount)</strong><p>@T["保留最新一组、当前校对的最近验收样张、已发布及生成中的样张；其余旧样张和下载文件将永久删除。"]</p><div class="actions"><button class="button danger" disabled="@(busy||Disabled||CleanupCount==0)" @onclick="Cleanup">@T["确认清理"]</button><button class="button" disabled="@busy" @onclick="()=>confirmCleanup=false">@T["取消"]</button></div></div>}
+<div class="trials-workbench"><div class="trial-list" aria-label="@T["样张历史"]">
+@if(trials.Count==0){<p class="muted">@T["尚未生成测试样张。请先完成字段校对。"]</p>}
+@foreach(var trial in VisibleTrials)
+{
+ var matches=trial.RevisionId==Template.RevisionId&&trial.MappingId==Template.MappingId;
+ <details class="trial" @key="trial.Id" open="@(trial.Id==VisibleTrials.FirstOrDefault()?.Id)"><summary>@trial.CreatedAt.ToLocalTime().ToString("MM-dd HH:mm") · @T[trial.Status=="ready"?"样张已生成":trial.Status=="running"?"试打中":"试打未完成"] @if(trial.PublicationId.HasValue){<span class="pill">@T["曾发布"]</span>}</summary><p class="muted">@T[(matches?"对应当前字段校对":"历史原件或映射，仅供查看")] @if(trial.PublicationId.HasValue){<span> · @T[(trial.PublicationId==Template.PublishedId?"当前发布版本":"曾发布")]</span>}</p>
+ @if(trial.Error.Length>0){<p role="alert" class="error">@T[trial.Error]</p>}
+ @if(trial.Status=="ready"){
+ <div class="trial-files">@foreach(var file in trial.Artifacts.Where(f=>f.Format is "docx" or "xlsx").OrderBy(f=>Array.IndexOf(new[]{"single","multiple","long"},f.Scenario))){<div class="trial-file"><button type="button" class="trial-file-choice @(previewId==file.Id?"selected":"")" aria-pressed="@(previewId==file.Id)" disabled="@(busy||previewBusy)" @onclick="()=>Preview(trial,file)"><strong>@T[TemplateTrialData.Label(file.Scenario)]</strong><small>@OfficeFileFormat.Label(file.Format)</small></button><FileDownload Url="@($"files/template-trials/{file.Id}")" Label="下载"/></div>}</div>
+ @if(matches&&!Historical&&Template.State=="reviewed"&&(trial.PublicationId is null||trial.PublicationId!=Template.PublishedId)&&canPublish){
+ <button class="button primary" disabled="@(busy||Disabled)" @onclick="()=>Select(trial.Id)">@T["核对并发布此版本"]</button>
+ @if(selected==trial.Id){<div class="trial-checks"><label class="check"><input type="checkbox" @bind="layout"/>@T["已在 Word / Excel 中核对三组样张，分页、列宽和长文本版式可用"]</label><label class="check"><input type="checkbox" @bind="fields"/>@T["必需字段、明细及总额 / 签收栏正确"]</label><label class="check"><input type="checkbox" @bind="cleared"/>@T["旧客户、金额、样张信息及静态图片已核对清理"]</label><button class="button primary" disabled="@(busy||Disabled||!layout||!fields||!cleared)" @onclick="()=>Publish(trial)">@T["确认发布模板"]</button></div>}}
+ }
+ </details>
+}
+@if(!canPublish){<p class="muted">@T["发布或停用需“发布或停用打印模板”权限。"]</p>}
+</div>
+<div class="trial-preview">
+ @if(previewId is null){<div class="trial-preview-empty"><strong>@T["样张预览"]</strong><p>@T["选择一份样张，在这里查看填充效果。"]</p></div>}
+ <div hidden="@(previewId is null)">
+ <div class="trial-preview-head"><strong>@previewLabel</strong><span class="muted">@T["近似预览，分页与字体以下载文件在 Word / Excel 中打开为准"]</span><button class="button" disabled="@previewBusy" @onclick="ClosePreview">@T["关闭预览"]</button></div>
+ @if(previewError is not null){<p role="alert" class="error">@previewError</p>}
+ <div class="trial-preview-body" @ref="previewHost"></div>
+</div></div>
+</div></div></section>
+@code{
+ [Parameter,EditorRequired]public PrintTemplate Template{get;set;}=null!;[Parameter]public bool Historical{get;set;}[Parameter]public bool Disabled{get;set;}[Parameter]public string? DisabledReason{get;set;}[Parameter]public EventCallback Changed{get;set;}
+ IReadOnlyList<TemplateTrial> trials=[];bool busy,canPublish,layout,fields,cleared,confirmDisable,confirmCleanup,disposed;Guid? selected;string? error,success;CancellationTokenSource? cancellation;Guid loaded;long version;
+ IEnumerable<TemplateTrial> VisibleTrials=>trials.Where(t=>!Historical||t.RevisionId==Template.RevisionId);
+ int CleanupCount=>TemplateTrial.CleanupCandidates(trials,Template).Count;
+ string? CleanupDisabledReason=>busy?"正在处理，请稍候……":Disabled?DisabledReason??"正在处理，请稍候……":error is not null?null:CleanupCount==0?"暂无可清理的旧样张。最新一组、当前校对的最近验收样张、曾发布及生成中的样张会保留。":null;
+ Guid? previewId;string previewLabel="";bool previewBusy;string? previewError;ElementReference previewHost;
+ protected override async Task OnParametersSetAsync(){if(loaded!=Template.Id||version!=Template.Version){selected=null;confirmCleanup=false;loaded=Template.Id;version=Template.Version;await Load();}}
+ async Task Load(){try{trials=await Service.ListAsync(Template.Id);canPublish=(await Workspace.MeAsync()).Has("template.publish");}catch(RuleViolation ex){trials=[];canPublish=false;error=ex.Message;}}
+ async Task Refresh(){error=success=null;try{await Service.RecoverAsync(Template.Id);await Load();}catch(RuleViolation ex){error=ex.Message;}}
+ void Select(Guid id){selected=id;layout=fields=cleared=false;}
+ async Task Generate(){if(busy||Disabled)return;busy=true;error=success=null;selected=null;cancellation=new();try{await Service.GenerateAsync(Template.Id,Template.Version,cancellation.Token);if(!disposed){await Changed.InvokeAsync();await Load();}}catch(RuleViolation ex){error=ex.Message;}finally{cancellation.Dispose();cancellation=null;busy=false;}}
+ async Task Preview(TemplateTrial trial,TemplateTrialArtifact file)
+ {
+  if(previewBusy)return;
+  previewId=file.Id;previewLabel=$"{trial.CreatedAt.ToLocalTime():MM-dd HH:mm} · {T[TemplateTrialData.Label(file.Scenario)]}";previewError=null;previewBusy=true;StateHasChanged();
+  try
+  {
+   var url=$"/files/template-trials/{file.Id}";
+   if(file.Format=="docx")await JS.InvokeVoidAsync("monoTemplatePreview.docx",previewHost,url);
+   else await JS.InvokeVoidAsync("monoTemplatePreview.xlsx",previewHost,url);
+  }
+  catch(JSException){previewError=T["预览渲染失败，请下载后在 Word / Excel 中查看。"];try{await JS.InvokeVoidAsync("monoTemplatePreview.clear",previewHost);}catch(JSException){}}
+  finally{previewBusy=false;StateHasChanged();}
+ }
+ async Task ClosePreview(){previewId=null;previewError=null;try{await JS.InvokeVoidAsync("monoTemplatePreview.clear",previewHost);}catch(JSException){}StateHasChanged();}
+ async Task Publish(TemplateTrial t){if(busy||Disabled)return;busy=true;error=success=null;try{await Service.PublishAsync(new(Template.Id,Template.Version,t.Id,layout,fields,cleared));selected=null;await Changed.InvokeAsync();await Load();success="模板版本已发布。";}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}}
+ async Task Cleanup(){if(busy||Disabled||Historical)return;busy=true;error=success=null;try{var count=await Service.CleanupAsync(Template.Id,Template.Version);confirmCleanup=false;await ClosePreview();await Changed.InvokeAsync();await Load();success=T.Format("已清理 {0} 组旧样张。",count);}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}}
+ async Task Disable(){if(busy||Disabled)return;busy=true;error=success=null;try{await Service.DisableAsync(Template.Id,Template.Version);confirmDisable=false;await Changed.InvokeAsync();await Load();success="模板已停用，历史记录保留。";}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}}
+ public override void Dispose(){base.Dispose();disposed=true;cancellation?.Cancel();}
+ public async ValueTask DisposeAsync(){Dispose();if(previewId is not null)try{await JS.InvokeVoidAsync("monoTemplatePreview.clear",previewHost);}catch(JSDisconnectedException){}catch(JSException){}}
+}

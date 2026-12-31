@@ -1,0 +1,153 @@
+@inject ISqlMaintenanceService SqlFix
+@inject ILogger<SqlMaintenancePanel> Logger
+@if (allowed)
+{
+    <details class="panel settings-fold sql-maintenance">
+        <summary class="panel-head">
+            <div class="sql-maintenance-title">
+                <span class="sql-maintenance-badge"><Icon Name="warning" /></span>
+                <h2>@T["紧急维护（危险）"]</h2>
+            </div>
+            <span class="sql-fold" aria-hidden="true"></span>
+        </summary>
+        <div class="panel-body">
+            <p class="sql-maintenance-note">@T["直接改库，绕过业务校验；整段同一事务，失败或行数变化会全部回滚。UPDATE / DELETE 需带顶层 WHERE，其他语句原样执行（BEGIN / COMMIT / ROLLBACK 忽略）。"]</p>
+            <label for="sql-maintenance-script">@T["数据修复语句"]</label>
+            <textarea id="sql-maintenance-script" class="sql-maintenance-script" @bind="script" @bind:event="oninput" spellcheck="false" placeholder="SET CONSTRAINTS ...;&#10;UPDATE ... WHERE ...;&#10;DELETE FROM ... WHERE ...;" disabled="@(busy||preview is not null)"></textarea>
+            <div class="actions">
+                <button class="button" type="button" @onclick="Preview" disabled="@(busy||string.IsNullOrWhiteSpace(script))">@T["预览影响"]</button>
+                @if (preview is not null) { <button class="button" type="button" @onclick="Reset" disabled="@busy">@T["重新输入"]</button> }
+            </div>
+            @if (!string.IsNullOrEmpty(error)) { <p class="warning" role="alert">@error</p> }
+            @if (!string.IsNullOrEmpty(success)) { <p role="status">@success</p> }
+            @if (preview is not null)
+            {
+                <h3>@T["预览结果"]</h3>
+                <div class="table-wrap">
+                    <table>
+                        <thead><tr><th>#</th><th>@T["语句"]</th><th>@T["表"]</th><th class="right">@T["影响行数"]</th></tr></thead>
+                        <tbody>
+                            @foreach (var item in preview.Statements)
+                            {
+                                <tr>
+                                    <td>@item.Index</td>
+                                    <td>@KindLabel(item.Kind)</td>
+                                    <td class="text-cell">@(item.Table.Length > 0 ? item.Table : "—")</td>
+                                    <td class="right">@item.Rows</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+                <p>@T["合计影响行数"] @preview.TotalRows · @T["预览有效至"] @preview.ExpiresAt.ToLocalTime().ToString("HH:mm:ss")</p>
+                <label>@T["执行前备份"]
+                    <select @bind="backupId" disabled="@busy">
+                        <option value="@Guid.Empty">@T["请选择预览后创建的备份"]</option>
+                        @foreach (var item in FreshBackups)
+                        {
+                            <option value="@item.Id">@((item.CompletedAt ?? item.CreatedAt).ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")) · @T["已生成"]</option>
+                        }
+                    </select>
+                </label>
+                @if (FreshBackups.Count == 0) { <p class="warning">@T["预览后还没有新的完整备份，请先创建手动备份。"]</p> }
+                <div class="sql-confirm">
+                    <label for="sql-maintenance-confirmation">@T.Format("输入“{0}”以执行。", SqlMaintenanceService.Confirmation)</label>
+                    <input id="sql-maintenance-confirmation" @bind="confirmation" @bind:event="oninput" autocomplete="off" disabled="@busy" />
+                    <button class="button danger" type="button" @onclick="Execute" disabled="@(busy||backupId==Guid.Empty||confirmation!=SqlMaintenanceService.Confirmation)">@T["执行数据修复"]</button>
+                </div>
+            }
+            @if (history.Count > 0)
+            {
+                <details class="settings-help">
+                    <summary>@T["历史执行记录"]（@history.Count）</summary>
+                    <div class="table-wrap">
+                        <table>
+                            <thead><tr><th>@T["创建时间"]</th><th>@T["状态"]</th><th>@T["语句"]</th><th class="right">@T["影响行数"]</th><th>@T["操作"]</th></tr></thead>
+                            <tbody>
+                                @foreach (var item in history)
+                                {
+                                    <tr>
+                                        <td class="nowrap">@item.CreatedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")</td>
+                                        <td class="nowrap">@StateLabel(item.State)@(item.ErrorCode.Length > 0 ? " · " + item.ErrorCode : "")</td>
+                                        <td>@item.StatementCount</td>
+                                        <td class="right">@item.Rows</td>
+                                        <td><details><summary>@T["查看 SQL"]</summary><pre class="settings-result">@item.Sql</pre></details></td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                </details>
+            }
+        </div>
+    </details>
+}
+@code {
+    [Parameter] public IReadOnlyList<BackupSet> Backups { get; set; } = [];
+    bool allowed, busy;
+    string script = "", confirmation = "";
+    string? error, success;
+    Guid backupId = Guid.Empty;
+    SqlMaintenancePreview? preview;
+    IReadOnlyList<SqlMaintenanceRun> history = [];
+
+    IReadOnlyList<BackupSet> FreshBackups => preview is null ? [] : Backups.Where(x => x.State == "ready" && x.CompletedAt >= preview.CreatedAt).ToArray();
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            allowed = await SqlFix.AllowedAsync();
+            if (allowed) history = await SqlFix.HistoryAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "SQL maintenance status unavailable");
+            allowed = false;
+        }
+    }
+
+    async Task Preview()
+    {
+        if (busy || string.IsNullOrWhiteSpace(script)) return;
+        busy = true; error = success = null;
+        try
+        {
+            preview = await SqlFix.PreviewAsync(script);
+            backupId = Guid.Empty; confirmation = "";
+            success = T.Format("预览：{0} 条语句，{1} 行。", preview.Statements.Count, preview.TotalRows);
+        }
+        catch (RuleViolation ex) { error = ex.Message; preview = null; }
+        catch (Exception ex) { Logger.LogWarning(ex, "SQL maintenance preview failed"); error = T["未完成，请查看服务日志。"]; preview = null; }
+        finally { busy = false; }
+    }
+
+    async Task Execute()
+    {
+        if (busy || preview is null || backupId == Guid.Empty || confirmation != SqlMaintenanceService.Confirmation) return;
+        busy = true; error = success = null;
+        try
+        {
+            var result = await SqlFix.ExecuteAsync(preview.Id, backupId, confirmation);
+            preview = null; confirmation = ""; script = "";
+            success = T.Format("已执行：{0} 条语句，{1} 行。", result.StatementCount, result.Rows);
+            history = await SqlFix.HistoryAsync();
+        }
+        catch (RuleViolation ex) { error = ex.Message; preview = null; confirmation = ""; await ReloadHistory(); }
+        catch (Exception ex) { Logger.LogWarning(ex, "SQL maintenance execute failed"); error = T["未完成，请查看服务日志。"]; preview = null; confirmation = ""; }
+        finally { busy = false; }
+    }
+
+    async Task ReloadHistory() { try { history = await SqlFix.HistoryAsync(); } catch { } }
+
+    void Reset() { preview = null; backupId = Guid.Empty; confirmation = ""; error = success = null; }
+
+    string StateLabel(string state) => state switch { "previewed" => T["已预览"], "committed" => T["已执行"], "failed" => T["未完成"], _ => state };
+
+    static string KindLabel(SqlMaintenanceKind kind) => kind switch
+    {
+        SqlMaintenanceKind.Update => "UPDATE",
+        SqlMaintenanceKind.Delete => "DELETE",
+        _ => "SQL"
+    };
+}

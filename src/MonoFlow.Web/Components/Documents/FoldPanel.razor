@@ -1,0 +1,11 @@
+<section class="panel @Css"><details class="panel-fold" open="@Open"><summary class="panel-head"><h2>@Title</h2>@if(!string.IsNullOrWhiteSpace(Facts)){<span class="fold-facts">@Facts</span>}@Actions</summary>@ChildContent</details></section>
+@code{
+ [Parameter,EditorRequired]public string Title{get;set;}="";
+ [Parameter]public string? Facts{get;set;}
+ [Parameter]public bool Open{get;set;}
+ [Parameter]public string Css{get;set;}="";
+ [Parameter]public RenderFragment? Actions{get;set;}
+ [Parameter]public RenderFragment? ChildContent{get;set;}
+ // Collapsed blocks still have to read as their own subject, so clause blocks quote their opening line instead of counting paragraphs.
+ public static string? Preview(string? text){var line=(text??"").Split('\n').FirstOrDefault(s=>!string.IsNullOrWhiteSpace(s))?.Trim();return string.IsNullOrEmpty(line)?null:line.Length<=46?line:line[..46]+"…";}
+}

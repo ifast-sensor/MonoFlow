@@ -1,0 +1,26 @@
+@if (Value.Count > 0)
+{
+    @ProgressLine(Value[0])
+    @if (Value.Count > 1)
+    {
+        <details class="delivery-items">
+            <summary>@T.Format("其他 {0} 项", Value.Count - 1)</summary>
+            @foreach (var quantity in Value.Skip(1))
+            {
+                @ProgressLine(quantity)
+            }
+        </details>
+    }
+}
+@code {
+    [Parameter] public IReadOnlyList<DeliveryQuantity> Value { get; set; } = [];
+
+    RenderFragment ProgressLine(DeliveryQuantity quantity) => @<small class="delivery-quantity muted">
+        <span class="product-name" title="@quantity.ProductName">@quantity.ProductName</span>
+        <span>@T.Format("已发 {0} / {1} {2}", QuantityRules.Format(quantity.Shipped), QuantityRules.Format(quantity.Ordered), quantity.Unit)</span>
+        @if (quantity.Terminated > 0)
+        {
+            <span> · @T.Format("终止 {0} {1}", QuantityRules.Format(quantity.Terminated), quantity.Unit)</span>
+        }
+    </small>;
+}

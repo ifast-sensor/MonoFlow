@@ -1,0 +1,7 @@
+@if(ImageId is Guid id){<span class="sku-thumbnail"><img src="@($"/media/products/{id}")" alt="@(Caption.Length>0?Caption:T[Label])" loading="lazy"/><small>@T[Label]</small></span>}
+@code {
+ [Parameter] public Guid? ImageId {get;set;}
+ [Parameter] public string Scope {get;set;}="model";
+ [Parameter] public string Caption {get;set;}="";
+ string Label=>Scope=="sku"?"规格识别图":"型号示意图";
+}

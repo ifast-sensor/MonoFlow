@@ -1,0 +1,80 @@
+@inherits WorkspaceListComponentBase<ProductDocumentsTabQuery>
+@page "/products/{Id:guid}/documents"
+@inject KnowledgeService Service
+@inject WorkspaceService Workspace
+@attribute [Authorize]
+<PageTitle>@T["产品资料 | 易单"]</PageTitle>
+<div class="heading"><div><h1>@product?.Name</h1><p class="muted">@T["产品编码"] · @product?.Code</p></div></div>
+
+<InternalTabs Busy="busy">
+<Feedback Error="@error" Success="@success" Busy="busy"/>
+@if(ready)
+{
+ <section class="panel">
+  <div class="panel-head"><h2>@T["产品资料"]</h2><div class="actions"><a class="button" href='@($"knowledge?mode=content&product={Id}")'>@T["检索资料"]</a><button type="button" class="button" disabled="@busy" @onclick="Refresh">@T["刷新"]</button>@if(canWrite){<button type="button" class="button" disabled="@busy" @onclick="OpenLink">@T["关联已有资料"]</button><button type="button" class="button primary" disabled="@busy" @onclick="()=>OpenUpload(null)">@T["上传资料"]</button>}</div></div>
+  <form @onsubmit="Search" @onsubmit:preventDefault><fieldset class="filters list-filters" disabled="@busy"><label class="filter-search">@T["搜索"]<input aria-label='@T["搜索产品资料"]' @bind="query.Search" @bind:event="oninput" maxlength="100" placeholder='@T["资料标题或文件名"]'/></label><label>@T["资料范围"]<select aria-label='@T["资料范围"]' @bind="mode"><option value="linked">@T["当前型号资料"]</option><option value="general">@T["通用资料"]</option></select></label><button class="button primary" type="submit">@T["查询"]</button></fieldset></form>
+  <div class="panel-body document-guidance"><p>@T[mode=="general"?"通用资料适用于多个型号，使用时仍需核对原文。":"这里展示当前型号的完整资料清单，包含正在处理的文件。"]</p>@if(result.Items.Any(Processing)){<p role="status">@T["正在处理的资料每 5 秒自动刷新，原件可以直接下载。"]</p>}</div>
+  @if(!busy&&string.IsNullOrEmpty(error)&&result.Items.Count==0){<EmptyState Title='@(mode=="general"?"暂无可见的通用资料。":query.Search.Length>0?"没有匹配的产品资料":"暂无可查看的产品资料")' Description='@(canWrite&&mode!="general"?"可上传文件或关联已有资料。":null)'/>}
+  else
+  {
+   <div class="table-wrap"><table class="product-documents"><thead><tr><th>@T["资料标题"]</th><th>@T["版本与处理状态"]</th><th>@T["可见性"]</th><th>@T["更新时间"]</th><th>@T["操作"]</th></tr></thead><tbody>
+    @foreach(var d in result.Items)
+    {
+     <tr @key="d.Id"><td class="text-cell"><a class="text-link" href="knowledge/@d.Id">@d.Title</a><small>@d.Filename · @((d.Size/1024m).ToString("0.0")) KB</small><small>@T["所有者"]：@d.OwnerName</small></td><td><KnowledgeDocumentStatus Document="d"/></td><td>@T[KnowledgeUi.Visibility(d.Visibility)]</td><td class="nowrap">@d.UpdatedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm")</td><td><div class="document-actions"><a class="button" href="knowledge/@d.Id">@T["查看"]</a><FileDownload Url="@($"files/knowledge/{d.LatestVersionId}")" Label="下载原件" Disabled="busy"/>@if(CanMaintain(d)){<button type="button" class="button" disabled="@busy" @onclick="()=>OpenUpload(d)">@T["上传新版本"]</button>@if(mode=="linked"){<button type="button" class="button" disabled="@busy" @onclick="()=>OpenUnlink(d)">@T["解除关联"]</button>}}</div></td></tr>
+    }
+   </tbody></table></div>
+  }
+  <ListPager Total="result.Total" Page="result.Page" PageSize="result.PageSize" Busy="busy" PageChanged="Page" PageSizeChanged="Size"/>
+ </section>
+}
+@if(uploadOpen)
+{
+ <EditDrawer Title="@(uploadDocument is null?"上传产品资料":"上传新版本")" IsBusy="()=>uploader?.Busy==true" HasUnsavedChanges="()=>uploader?.Dirty==true" Closed="()=>uploadOpen=false">
+  <ChildContent>
+   <KnowledgeFileUpload @ref="uploader" ProductId="Id" Document="uploadDocument" Uploaded="UploadCompleted"/>
+  </ChildContent>
+ </EditDrawer>
+}
+@if(linkOpen)
+{
+ <EditDrawer Title="关联已有资料" Busy="busy" Closed="()=>linkOpen=false">
+  <ChildContent><Feedback Error="@editorError" Busy="busy"/><p class="muted">@T["仅列出你可以维护、尚未关联当前型号的资料。通用资料无需单独关联。"]</p><form class="actions document-search" @onsubmit="SearchAvailable" @onsubmit:preventDefault><input aria-label='@T["查找可关联资料"]' @bind="linkQuery.Search" maxlength="100" placeholder='@T["资料标题或文件名"]'/><button type="submit" class="button" disabled="@busy">@T["查询"]</button></form>
+   @foreach(var d in available.Items){<div class="link-document"><div><strong>@d.Title</strong><small>@d.Filename · @($"V{d.Revision}") · @T[KnowledgeUi.Visibility(d.Visibility)]</small></div><button type="button" class="button" disabled="@busy" @onclick="()=>Link(d)">@T["关联此资料"]</button></div>}
+   @if(available.Items.Count==0){<p class="muted">@T["暂无可关联资料，可先上传新资料。"]</p>}
+   <p class="muted">@T["关联仅标记适用型号，不改变权限或其他关联；请核对原文。"]</p>
+   <ListPager Total="available.Total" Page="available.Page" PageSize="available.PageSize" Busy="busy" PageChanged="LinkPage" PageSizeChanged="LinkSize"/>
+  </ChildContent>
+ </EditDrawer>
+}
+@if(unlink is not null)
+{
+ <EditDrawer Title="解除关联" Busy="busy" Closed="()=>unlink=null"><ChildContent><Feedback Error="@editorError" Busy="busy"/><p>@unlink.Title</p><p>@T["仅解除当前型号关联，资料和历史引用保留；解除最后一个型号后转为待归类。"]</p></ChildContent><Footer><button type="button" class="button" disabled="@busy" @onclick="()=>unlink=null">@T["取消"]</button><button type="button" class="button danger" disabled="@busy" @onclick="Unlink">@T["确认解除关联"]</button></Footer></EditDrawer>
+}
+</InternalTabs>
+@code {
+ [Parameter]public Guid Id{get;set;}
+ Product? product;Actor? actor;bool ready,busy,canWrite,uploadOpen,linkOpen,disposed;string mode{get=>query.Mode;set=>query.Mode=value;}string? error,success,editorError;Guid loadedProduct;KnowledgeDocument? uploadDocument,unlink;KnowledgeFileUpload? uploader;
+ ListQuery linkQuery=new();PageResult<KnowledgeDocument> result=new([],0,1,20),available=new([],0,1,20);CancellationTokenSource polling=new();
+ bool CanMaintain(KnowledgeDocument d)=>canWrite&&d.OwnerId==actor?.Id;
+ static bool Processing(KnowledgeDocument d)=>KnowledgeUi.Processing(d);
+ protected override async Task OnParametersSetAsync(){if(loadedProduct!=Id){loadedProduct=Id;uploadOpen=linkOpen=false;unlink=null;}await Load();}
+ protected override Task OnAfterRenderAsync(bool firstRender){if(firstRender)_=Poll(polling.Token);return base.OnAfterRenderAsync(firstRender);}
+ async Task Load(){try{actor=await Workspace.MeAsync();RestoreList(actor,$"products:{Id}:documents");actor.Require("knowledge.view");product=await Workspace.ProductAsync(Id);canWrite=actor.Has("knowledge.write");await LoadRows();ready=true;}catch(RuleViolation ex){error=T[ex.Message];ready=false;result=new([],0,1,20);}}
+ async Task LoadRows(){result=await Service.ProductPageAsync(Id,query,mode);if(query.Page>1&&result.Items.Count==0){query.Page=1;result=await Service.ProductPageAsync(Id,query,mode);}}
+ async Task Refresh(){if(busy)return;busy=true;error=null;try{await Load();}finally{busy=false;}}
+ async Task Search(){query.Page=1;await Refresh();}
+ async Task Page(int n){query.Page=n;await Refresh();}
+ async Task Size(int n){query.PageSize=n;query.Page=1;await Refresh();}
+ void OpenUpload(KnowledgeDocument? d){uploadDocument=d;uploader=null;editorError=null;uploadOpen=true;}
+ async Task UploadCompleted(IReadOnlyList<Guid> ids){busy=true;try{mode=uploadDocument?.ScopeKind=="general"?"general":"linked";query.Page=1;query.Search="";await Load();if(uploadDocument is not null)uploadDocument=await Service.GetAsync(uploadDocument.Id);}catch(RuleViolation ex){error=T[ex.Message];}finally{busy=false;}}
+ async Task OpenLink(){editorError=null;linkOpen=true;linkQuery=new();await FindAvailable();}
+ void OpenUnlink(KnowledgeDocument d){editorError=null;unlink=d;}
+ async Task SearchAvailable(){linkQuery.Page=1;await FindAvailable();}
+ async Task FindAvailable(){if(busy)return;busy=true;editorError=null;try{available=await Service.ProductPageAsync(Id,linkQuery,"available");}catch(RuleViolation ex){editorError=T[ex.Message];available=new([],0,1,20);}finally{busy=false;}}
+ async Task LinkPage(int n){linkQuery.Page=n;await FindAvailable();}
+ async Task LinkSize(int n){linkQuery.PageSize=n;linkQuery.Page=1;await FindAvailable();}
+ async Task Link(KnowledgeDocument d){if(busy)return;busy=true;editorError=error=success=null;try{await Service.LinkProductAsync(new(Id,d.Id,d.Version,Guid.NewGuid()));available=await Service.ProductPageAsync(Id,linkQuery,"available");if(available.Items.Count==0&&linkQuery.Page>1){linkQuery.Page=1;available=await Service.ProductPageAsync(Id,linkQuery,"available");}mode="linked";query.Page=1;query.Search="";await Load();success=T["资料已关联当前型号。"]; }catch(RuleViolation ex){editorError=T[ex.Message];}finally{busy=false;}}
+ async Task Unlink(){if(unlink is null||busy)return;busy=true;editorError=error=success=null;try{await Service.UnlinkProductAsync(new(Id,unlink.Id,unlink.Version,Guid.NewGuid()));unlink=null;await Load();success=T["已解除当前型号关联，资料已保留。"]; }catch(RuleViolation ex){editorError=T[ex.Message];}finally{busy=false;}}
+ async Task Poll(CancellationToken token){using var timer=new PeriodicTimer(TimeSpan.FromSeconds(5));try{while(await timer.WaitForNextTickAsync(token)){await InvokeAsync(async()=>{if(disposed||busy||!ready||!result.Items.Any(Processing))return;busy=true;try{await Load();}catch(Exception){error=T["自动刷新暂时不可用，请手动刷新。"];}finally{busy=false;StateHasChanged();}});}}catch(OperationCanceledException)when(token.IsCancellationRequested){}}
+ public override void Dispose(){disposed=true;polling.Cancel();polling.Dispose();base.Dispose();}
+}

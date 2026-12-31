@@ -1,0 +1,11 @@
+.chat-timestamp {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    font: inherit;
+    font-size: 12px;
+    padding: 2px 0;
+    cursor: pointer;
+}
+.chat-timestamp:hover, .chat-timestamp:focus-visible { text-decoration: underline; }

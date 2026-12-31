@@ -1,0 +1,26 @@
+<div class="sku-price-editor">
+<p class="muted">@T["新档位默认含税，实物税率 13%、服务 6%，可修改。价格按本 SKU 的行数量匹配，超出范围需询价。"]</p>
+<div class="table-wrap"><table><thead><tr><th>@T["起订数量"]</th><th>@T["最高数量"]</th><th>@T["价格口径"]</th><th>@T["含税单价"]</th><th>@T["税率 %"]</th><th></th></tr></thead><tbody>
+@foreach(var tier in Tiers){<tr @key="tier"><td><input type="number" min="0.01" max="999999999999" step="0.01" aria-label='@T["起订数量"]' value="@QuantityText(tier.Minimum)" @oninput="e=>tier.Minimum=ReadQuantity(e.Value)" disabled="@ReadOnly"/></td><td><input type="number" min="@QuantityText(tier.Minimum)" max="999999999999" step="0.01" aria-label='@T["最高数量"]' placeholder='@T["下一档或不限"]' value="@(tier.Maximum is decimal max?QuantityText(max):null)" @oninput="e=>tier.Maximum=string.IsNullOrWhiteSpace(e.Value?.ToString())?null:ReadQuantity(e.Value)" disabled="@ReadOnly"/></td>
+<td><select @key="(tier,stamp)" aria-label='@T["价格口径"]' value="@tier.PriceBasis" @onchange="e=>ChangeBasis(tier,e.Value?.ToString())" disabled="@ReadOnly"><option value="inclusive">@T["含税"]</option><option value="exclusive">@T["未税"]</option></select></td>
+<td>@if(ReadOnly){<strong>@T.Price(tier.InclusiveUnitPrice)</strong><small>@T[tier.InclusiveUnitPrice.HasValue?"未税单价":"税率待补充；未税单价"] @T.Price(tier.UnitPrice)</small>}
+else{if(!tier.GrossUnitPrice.HasValue){<strong>@T.Price(tier.InclusiveUnitPrice)</strong><small>@T["未税单价（录入）"]</small>}<input type="number" min="0" max="999999999999" step="0.000001" aria-label='@T[tier.GrossUnitPrice.HasValue?"含税单价":"未税单价"]' value="@PriceText(tier.GrossUnitPrice??tier.UnitPrice)" @oninput="e=>ChangePrice(tier,e.Value)"/>}</td>
+<td><input type="number" min="0" max="100" step="0.01" aria-label='@T["税率 %"]' placeholder='@T[tier.GrossUnitPrice.HasValue?"必填":"未指定"]' @bind="tier.TaxRate" @bind:event="oninput" disabled="@ReadOnly"/></td>
+<td>@if(!ReadOnly){<button type="button" class="button" @onclick="()=>Tiers.Remove(tier)">@T["移除"]</button>}</td></tr>}
+</tbody></table></div>
+@if(error is not null){<p class="error">@T[error]</p>}
+@if(Tiers.Count==0){<p class="muted">@T["尚未定价，开单时填写成交单价。"]</p>}
+@if(!ReadOnly){<div class="actions"><button type="button" class="button" @onclick="Add">@T["添加档位"]</button><small class="muted">@T["固定价设一档即可。历史未税价保持原口径，切换口径前请先填写税率。"]</small></div>}
+</div>
+@code{
+[Parameter]public decimal DefaultTaxRate{get;set;}=ProductKinds.DefaultTaxRate(ProductKinds.Goods);
+[Parameter,EditorRequired]public List<PriceTier> Tiers{get;set;}=[];
+[Parameter]public bool ReadOnly{get;set;}
+string? error;int stamp;
+static string QuantityText(decimal value)=>value.ToString("0.############################",System.Globalization.CultureInfo.InvariantCulture);
+static string? PriceText(decimal value)=>value<0?null:QuantityText(value);
+static decimal ReadQuantity(object? value)=>decimal.TryParse(value?.ToString(),System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out var quantity)?quantity:0;
+void ChangePrice(PriceTier tier,object? value){error=null;var price=decimal.TryParse(value?.ToString(),System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out var parsed)?parsed:-1;if(tier.GrossUnitPrice.HasValue)tier.GrossUnitPrice=price;else tier.UnitPrice=price;}
+void ChangeBasis(PriceTier tier,string? basis){error=null;stamp++;if(basis==tier.PriceBasis)return;try{if(tier.TaxRate is null)throw new RuleViolation("切换价格口径前请先填写税率，系统会保持价格金额并换算。");TierPricing.Validate([tier]);if(basis==PricingCalculator.Inclusive)tier.GrossUnitPrice=PricingCalculator.Price(tier.UnitPrice*(1+tier.TaxRate.Value/100));else{tier.UnitPrice=tier.NetUnitPrice;tier.GrossUnitPrice=null;}}catch(RuleViolation ex){error=ex.Message;}}
+void Add()=>Tiers.Add(new(){Minimum=Tiers.Count==0?1:Tiers[^1].Maximum is decimal max?max+1:Tiers[^1].Minimum+1,GrossUnitPrice=0,TaxRate=Tiers.LastOrDefault()?.TaxRate??DefaultTaxRate});
+}

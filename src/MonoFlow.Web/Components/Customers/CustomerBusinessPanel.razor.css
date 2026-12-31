@@ -1,0 +1,25 @@
+.customer-overview-facts{display:flex;flex-wrap:wrap;gap:20px 48px}
+.customer-overview-facts>div{display:flex;flex-direction:column;gap:5px;min-width:140px}
+.customer-overview-facts small{color:var(--muted,#748b96)}
+.customer-business-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:16px}
+.customer-business-metric{display:flex;flex-direction:column;gap:7px;padding:16px;margin:0;color:inherit;text-decoration:none}
+.customer-business-metric:hover{border-color:var(--primary,#138487)}
+.customer-business-metric strong{font-size:24px;font-variant-numeric:tabular-nums}
+.customer-business-metric small{color:var(--muted,#748b96);min-height:1.4em}
+.customer-business-sections{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.customer-business-section{min-width:0;margin:0}
+.customer-business-section .panel-head{gap:12px;flex-wrap:wrap}
+.customer-business-section h2 .muted{font-weight:400;font-size:12px;margin-left:6px}
+.customer-business-records{list-style:none;margin:0;padding:0}
+.customer-business-records li{display:flex;justify-content:space-between;gap:16px;padding:13px 18px;border-bottom:1px solid var(--line,#e3ebee)}
+.customer-business-records li:last-child{border-bottom:0}
+.customer-business-record-main{flex:1;min-width:0}
+.customer-business-record-main>a{display:block}
+.customer-business-record-main small{display:block;margin-top:5px}
+.customer-business-record-title{display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;margin-top:4px;color:var(--ink,#263e48)}
+.customer-business-record-state{display:flex;flex-direction:column;gap:5px;align-items:flex-end;flex:none;font-variant-numeric:tabular-nums}
+@media(max-width:900px){.customer-business-sections{grid-template-columns:1fr}}
+@media(max-width:480px){.customer-business-records li{padding:12px;gap:10px}.customer-overview-facts{gap:16px}.customer-business-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+.customer-business-metric>a{display:flex;flex-direction:column;gap:7px;color:inherit;text-decoration:none}
+.customer-business-filters{display:flex;flex-wrap:wrap;gap:5px 12px;min-height:1.4em;font-size:12px}

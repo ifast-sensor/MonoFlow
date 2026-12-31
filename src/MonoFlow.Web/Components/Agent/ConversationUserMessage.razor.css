@@ -1,0 +1,2 @@
+.message{border:1px solid var(--ui-line,#dce7e9);border-radius:12px;padding:18px;margin:0;background:var(--ui-accent-soft,#e8f3f1)}
+.message p{white-space:pre-wrap;overflow-wrap:anywhere;margin-bottom:0}

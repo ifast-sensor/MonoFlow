@@ -1,0 +1,16 @@
+@if(Balance is not null){
+ @if(Balance.SettlementReviewRequired||Balance.Outstanding is null or <=0){<small>@T[Balance.Status]</small>}
+ @if(Balance.Outstanding>0){<small>@T["未收"] ¥@SalesUi.Money(Balance.Outstanding)</small>}
+}
+@if(Totals is not null){
+ @if(!Compact){<small>@T["已核实合同"] ¥@SalesUi.Money(Totals.Gross) · @T["已收"] ¥@SalesUi.Money(Totals.Received)</small>}
+ @if(Totals.Gross>0){<small>@T["未收"] ¥@SalesUi.Money(Totals.Outstanding)</small>}
+ @if(Totals.PendingReview>0){<small>@T["结清待复核"] @Totals.PendingReview</small>}
+ @if(Totals.Unverified>0){<small>@T["待核实"] @Totals.Unverified</small>}
+}
+@if((Balance?.Overdue??Totals?.Overdue) is >0 and decimal overdue){<small class="error-text">@T["逾期"] ¥@SalesUi.Money(overdue)</small>}
+@code {
+ [Parameter]public ContractBalance? Balance{get;set;}
+ [Parameter]public CustomerReceipts? Totals{get;set;}
+ [Parameter]public bool Compact{get;set;}
+}

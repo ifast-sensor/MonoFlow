@@ -1,0 +1,25 @@
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+<button type="button" class="image-preview-trigger" aria-label='@T["放大图片"]' title='@T["放大图片"]' @onclick="Open">
+ <img class="@ImageClass" src="@Source" alt="@Alt" loading="lazy" @onload="()=>Loaded.InvokeAsync()" @onerror="()=>Failed.InvokeAsync()" />
+</button>
+@if(open){
+ <dialog class="image-preview-dialog" @ref="element" aria-label='@T["图片预览"]'>
+  <div class="image-preview-heading"><span>@Alt</span><button type="button" class="image-preview-close" aria-label='@T["关闭"]' @onclick="RequestClose">×</button></div>
+  <div class="image-preview-body"><img class="image-preview-full" src="@Source" alt="@Alt" /></div>
+ </dialog>
+}
+@code {
+ [Parameter,EditorRequired]public string Source{get;set;}="";
+ [Parameter]public string Alt{get;set;}="";
+ [Parameter]public string? ImageClass{get;set;}
+ [Parameter]public EventCallback Failed{get;set;}
+ [Parameter]public EventCallback Loaded{get;set;}
+ bool open;ElementReference element;DotNetObjectReference<ImagePreview>? reference;
+ void Open()=>open=true;
+ // 共用原生弹层的焦点、Esc、遮罩关闭及滚动锁定，不另建一套事件监听。
+ protected override async Task OnAfterRenderAsync(bool firstRender){if(open&&reference is null){reference=DotNetObjectReference.Create(this);await JS.InvokeVoidAsync("monoDrawer.open",element,reference);}}
+ [JSInvokable]public async Task RequestClose(){await Release();open=false;await InvokeAsync(StateHasChanged);}
+ async ValueTask Release(){if(reference is null)return;try{await JS.InvokeVoidAsync("monoDrawer.dispose",element);}catch(JSDisconnectedException){}reference.Dispose();reference=null;}
+ public async ValueTask DisposeAsync(){await Release();base.Dispose();}
+}

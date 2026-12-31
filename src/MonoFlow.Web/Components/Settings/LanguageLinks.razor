@@ -1,0 +1,3 @@
+<nav class="header-languages" aria-label="Interface language / 界面语言">
+<a href="#" lang="zh-CN" aria-current="@(T.Language=="zh-CN"?"true":null)" aria-disabled="@T.Busy" @onclick='()=>T.ChooseAsync("zh-CN")' @onclick:preventDefault>中文</a><span aria-hidden="true">|</span><a href="#" lang="en-US" aria-current="@(T.Language=="en-US"?"true":null)" aria-disabled="@T.Busy" @onclick='()=>T.ChooseAsync("en-US")' @onclick:preventDefault>EN</a>
+</nav>

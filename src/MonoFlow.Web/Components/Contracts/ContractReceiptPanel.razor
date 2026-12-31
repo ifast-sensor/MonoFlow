@@ -1,0 +1,108 @@
+@using static MonoFlow.Domain.ContractReceiptCalculator
+@inject ContractReceiptService Receipts
+@if(error is not null){<p role="alert" class="error">@error</p>}
+@if(ledger is not null){
+ var b=ledger.Balance;
+ <section class="panel">
+ <div class="panel-head"><h2>@T[Order is null?"合同回款":"订单回款"] @if(b.Revision>0){<span>· R@(b.Revision)</span>} <span class="tag">@T[b.Status]</span></h2>
+ @if(b.SettlementReviewRequired&&b.Outstanding==0&&Can("settle")){
+  <button type="button" class="button primary" disabled="@(Disabled||busy||input!=null)" @onclick='()=>Begin("settle")'>@T["复核结清"]</button>
+ }
+ else if(Can("record")&&b.Gross.HasValue&&(b.Outstanding is null or >0)){
+  <button type="button" class="button primary" disabled="@(Disabled||busy||input!=null)" @onclick='()=>Begin(b.Received.HasValue?"record":"opening")'>@T[ActionName(b.Received.HasValue?"record":"opening")]</button>
+ }
+ </div>
+ <div class="panel-body">
+ @if(b.SettlementReviewRequired){<p class="muted">@T[b.Outstanding==0?"款项已收齐，需有归档权限的人员复核结清。":"原结清确认已失效，结清后需重新复核。"]</p>}
+ @if(!b.Gross.HasValue){<p>@T["请先核实合同总额。"]</p>}
+ else if(!b.Received.HasValue){<p>@T["请先确认历史已收金额，不含本次到账。此前没收过款就填 0。确认前暂不统计未收和逾期金额。"]</p>}
+ else{
+  <div class="actions"><strong>@T["已收"] ¥@SalesUi.Money(b.Received) (@b.Progress%)</strong>
+   @if(b.Outstanding<0){<strong class="error-text">@T["回款超额"] ¥@SalesUi.Money(-b.Outstanding)</strong>}
+   else{<span>@T["未收"] ¥@SalesUi.Money(b.Outstanding)</span>}@if(b.Due.HasValue){<span>@T["已到期未收"] ¥@SalesUi.Money(b.Due)</span>}
+   @if(b.Overdue>0){<strong class="error-text">@T["逾期"] ¥@SalesUi.Money(b.Overdue)</strong>}
+  </div>
+  @if(ledger.Payments.Count>0){<p class="muted">@T["按付款节点顺序分摊，只有明确日期才计算逾期。"]</p>
+   @foreach(var p in ledger.Payments){<div>@p.Node.Label · @T["已收"] ¥@SalesUi.Money(p.Received) / ¥@SalesUi.Money(p.Node.Amount)</div>}
+  }
+ }
+ @if(input is not null){
+  @if(input.Operation!="settle"){
+  <fieldset disabled="@(busy||Disabled||preview!=null)">
+  <legend>@T[ActionName(input.Operation)]</legend>
+  @if(input.ReversalOf is Guid source){
+   var row=ledger.Records.Single(r=>r.Id==source);
+   @if(b.Archived){<p class="error-text">@T["冲销将保留合同归档记录，结清状态改为待复核。"]</p>}
+   <p>@T[ActionName(row.Kind)] · ¥@SalesUi.Money(row.Amount) @row.ReceivedDate?.ToString("yyyy-MM-dd") @row.Payer @row.ReferenceNo</p>
+  }
+  <div class="form-grid">
+   @if(input.Operation!="reverse"){<label>@T[input.Operation=="opening"?"此前收款总额（不含本次）":"本次到账金额"]<input type="number" min="0" step="0.01" @bind="input.Amount"/></label>}
+   @if(input.Operation=="record"){
+    <label>@T["到账日期"]<input type="date" @bind="input.ReceivedDate"/></label>
+    <label>@T["收款方式"]<select @bind="input.Method">@foreach(var method in new[]{"银行转账","现金","其他"}){<option value="@method">@T[method]</option>}</select></label>
+    <label>@T["付款方"]<input @bind="input.Payer" maxlength="160"/></label>
+    <label>@T["交易流水号"]<input @bind="input.ReferenceNo" maxlength="100"/></label>
+   }
+   <label>@T[input.Operation=="reverse"?"冲销原因":"备注"]<input @bind="input.Note" maxlength="1000"/></label>
+   @if(Files.Count>0){<label>@T["回款凭证"]<select @bind="input.AttachmentId"><option value="">@T["不关联附件"]</option>
+    @foreach(var file in Files.Where(x=>x.RemovedAt is null&&x.ReplacedById is null)){<option value="@file.Id">@file.Name</option>}
+   </select></label>}
+  </div></fieldset>
+  }else{
+   <p><strong>@Contract.Number · @Contract.Title</strong> · @Contract.CustomerName</p>
+   <p>@T["核对上述回款后确认全部结清，本次不新增回款。"]</p>
+  }
+  @if(preview is not null){<p><strong>@preview.Number · @T[ActionName(input.Operation)] ¥@SalesUi.Money(preview.Amount)</strong> · @T["未收"] @(preview.Before.HasValue?SalesUi.Money(preview.Before):T["待核实"]) → @(preview.After.HasValue?SalesUi.Money(preview.After):T["待核实"])</p>}
+  <div class="actions"><button type="button" class="button" disabled="@busy" @onclick="Cancel">@T["取消"]</button>
+  <button type="button" class="button primary" disabled="@(busy||Disabled)" @onclick="Submit">@T[input.Operation=="settle"?"确认结清":preview is null?"核对修改":"确认保存"]</button></div>
+ }
+ </div>
+ @if(ledger.Records.Count>0){
+ <div class="table-wrap"><table><thead><tr><th>@T["回款记录"]</th><th>@T["金额"]</th><th>@T["付款方"] / @T["交易流水号"]</th><th>@T["备注"]</th><th>@T["操作人"]</th><th></th></tr></thead>
+ <tbody>@foreach(var r in ledger.Records){
+  <tr><td class="nowrap">@T[ActionName(r.Kind)] @if(r.Reversed){<span class="tag">@T["已冲销"]</span>}
+   @if(r.ReceivedDate is DateOnly date){<small>@date.ToString("yyyy-MM-dd") @T[r.Method]</small>}</td>
+  <td class="nowrap">@(r.Kind=="reverse"?"−":"")@SalesUi.Money(r.Amount)</td><td>@r.Payer @if(r.ReferenceNo.Length>0){<small>@r.ReferenceNo</small>}</td>
+  <td>@r.Note @if(r.OrderEvidence&&Order is null){<small>@T["凭证保留在来源订单"]</small>} @if(r.AttachmentId is Guid file){<small>@Files.FirstOrDefault(x=>x.Id==file)?.Name</small>}</td>
+  <td>@r.CreatedByName</td><td>@if(!r.Reversed&&r.Kind!="reverse"&&Can("reverse")){<button class="button" type="button" disabled="@(busy||Disabled||input!=null)" @onclick='()=>Begin("reverse",r.Id)'>@T["冲销"]</button>}</td></tr>
+ }</tbody></table></div>
+ }
+ </section>
+}
+@code {
+ [Parameter]public SalesDocument? Order{get;set;}
+ [Parameter]public Contract Contract{get;set;}=null!;
+ [Parameter,EditorRequired]public Actor Actor{get;set;}=null!;
+ [Parameter]public IReadOnlyList<DocumentAttachment> Files{get;set;}=[];
+ [Parameter]public bool Disabled{get;set;}
+ [Parameter]public EventCallback Changed{get;set;}
+ ContractLedger? ledger;
+ ContractReceiptInput? input;
+ ReceiptChange? preview;
+ bool busy;
+ string? error;
+ Guid key;
+ bool Can(string action)=>Order is not null?
+  ResourceAuthorization.For("order",Order.Access).Can(Actor,SettlementTarget.Permissions(action,"receipt")):
+  ledger is not null&&ResourceAuthorization.For(Contract).Can(Actor,ContractReceiptService.Permissions(action,ledger.Balance.Archived));
+ protected override async Task OnInitializedAsync(){
+  try{ledger=Order is null?await Receipts.GetAsync(Contract.Id):await Receipts.GetOrderAsync(Order.Id);}catch(RuleViolation e){error=e.Message;}
+ }
+ void Begin(string action,Guid? reverse=null){
+  var record=action=="record";
+  input=new(){OrderId=Order?.Id,ContractId=Contract?.Id??Guid.Empty,Version=Order?.Version??Contract!.Version,Operation=action,
+   ReversalOf=reverse,ReceivedDate=record?BusinessDate.Today:null,Payer=record?(Order?.CustomerName??Contract!.CustomerName):"",Method=record?"银行转账":""};
+  key=Guid.NewGuid();error=null;
+ }
+ void Cancel(){input=null;preview=null;error=null;}
+ async Task Submit(){
+  if(Disabled||busy||input is null)return;
+  error=null;busy=true;
+  try{
+   if(preview is null&&input.Operation!="settle"){preview=await Receipts.PreviewAsync(input);return;}
+   await Receipts.SaveAsync(input,key);
+   Cancel();await Changed.InvokeAsync();
+  }catch(RuleViolation e){error=e.Message;preview=null;}
+  finally{busy=false;}
+ }
+}

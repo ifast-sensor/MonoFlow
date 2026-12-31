@@ -1,0 +1,5 @@
+.sales-lines>table{table-layout:fixed;min-width:460px}
+.sales-lines-priced>table{min-width:740px}
+.sales-line-identity-column{width:44%}
+.sales-lines>table>tbody>tr>td{padding-top:12px;padding-bottom:12px}
+.sales-lines>table>tbody>tr>td.text-cell{min-width:0;max-width:none}

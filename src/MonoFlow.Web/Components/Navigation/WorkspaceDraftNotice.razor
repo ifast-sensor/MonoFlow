@@ -1,0 +1,6 @@
+@if(Restored){<div class="panel"><div class="panel-body"><p role="status">@T[Stale?"未保存内容已恢复，但单据已更新，请重新核对后保存。":"已恢复本窗口内的未保存内容；尚未保存到单据。"]</p><button type="button" class="button" @onclick="Reload">@T["放弃未保存内容并重新加载"]</button></div></div>}
+@code{
+ [Parameter]public bool Restored{get;set;}
+ [Parameter]public bool Stale{get;set;}
+ [Parameter]public EventCallback Reload{get;set;}
+}

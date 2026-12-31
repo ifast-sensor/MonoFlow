@@ -1,0 +1,22 @@
+@page "/document-outputs/{Id:guid}/preview"
+@attribute [Authorize]
+@inject DocumentPrintService Service
+<PageTitle>@PreviewTitle</PageTitle>
+<div class="heading"><div><h1>@PreviewTitle</h1>@if(output is not null){<p>@output.Number · @output.TemplateName · @T.Format("模板版本 R{0}",output.TemplateRevision)</p>}</div></div>
+<Feedback Error="@error" Busy="busy"/>
+@if(output is not null){
+<p class="muted">@output.SourceLabel · @output.CreatedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm") · @T["这是生成时的文件，单据修改后需重新生成。"]</p>
+@if(output.HasLegacyPrintBanner){<div class="notice amber">@T["此历史文件带有旧版状态标记；请重新生成单据后打印。"] <a class="text-link" href="@($"/{(output.Kind=="quotation"?"quotations":output.Kind=="contract"?"contracts":"shipments")}/{output.DocumentId}?section=files")">@T["返回单据重新生成"] →</a></div>}
+<FilePreview @key="output.Id" Url="@($"/files/document-outputs/{output.Id}/office?preview=true")" Format="@output.Format" BeforePrint="RecordPrint">
+ <Actions><FileDownload Url="@($"files/document-outputs/{output.Id}/office")" Label="@T.Format("下载 {0}",OfficeFileFormat.Label(output.Format))"/>
+ @if(output.HasPdf){<FileDownload Url="@($"files/document-outputs/{output.Id}/pdf")" Label="下载系统版式 PDF"/>}</Actions>
+</FilePreview>
+}
+@code{
+ string PreviewTitle=>output is null?T["预览并打印"]:(output.SourceTitle.Length>0?output.SourceTitle:T[TemplateFields.KindLabel(output.Kind)])+" · "+output.Number;
+ [Parameter]public Guid Id{get;set;}
+ DocumentOutput? output;bool busy;long generation;string? error;
+ protected override Task OnParametersSetAsync()=>Load();
+ async Task Load(){var request=++generation;busy=true;error=null;output=null;try{var result=await Service.GetOutputAsync(Id);if(request==generation)output=result;}catch(RuleViolation ex){if(request==generation)error=ex.Message;}finally{if(request==generation)busy=false;}}
+ Task RecordPrint()=>Service.RecordPrintAsync(Id);
+}

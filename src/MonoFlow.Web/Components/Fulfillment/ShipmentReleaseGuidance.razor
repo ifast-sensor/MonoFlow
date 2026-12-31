@@ -1,0 +1,17 @@
+@inject ContractService Contracts
+@inject NavigationManager Navigation
+<div class="action-guidance" role="status">
+    <span class="tag">@T[Required?(Signed?"合同签署条件已满足":AdvanceApproved?"已批准先行发货":"等待合同签署或先行放行"):"不要求合同先签署"]</span>
+    @if(Required&&!Signed&&!AdvanceApproved&&link?.Id is Guid id){<a class="text-link" href="@DocumentNavigation.Link($"contracts/{id}",Navigation.ToBaseRelativePath(Navigation.Uri))">@T["查看合同"] @link.Number · @T[SalesUi.State(link.Status!)] →</a>}
+    else if(Required&&!Signed&&!AdvanceApproved&&link?.CanDraft==true){<a class="text-link" href="@DocumentNavigation.Link($"contracts/new?order={OrderId}",Navigation.ToBaseRelativePath(Navigation.Uri))">@T["起草主合同 →"]</a>}
+</div>
+@code{
+    [Parameter] public Guid? OrderId {get;set;}
+    [Parameter] public bool Required {get;set;}
+    [Parameter] public bool Signed {get;set;}
+    [Parameter] public bool AdvanceApproved {get;set;}
+    [Parameter] public bool CanViewContracts {get;set;}
+    [Parameter] public Guid RefreshKey {get;set;}
+    (Guid?,bool,bool,bool,bool,Guid)? loaded;OrderContractLink? link;
+    protected override async Task OnParametersSetAsync(){var next=(OrderId,Required,Signed,AdvanceApproved,CanViewContracts,RefreshKey);if(loaded==next)return;loaded=next;link=null;if(!Required||Signed||AdvanceApproved||!CanViewContracts||OrderId is not Guid id)return;try{link=await Contracts.MainContractLinkAsync(id);}catch(RuleViolation){}}
+}

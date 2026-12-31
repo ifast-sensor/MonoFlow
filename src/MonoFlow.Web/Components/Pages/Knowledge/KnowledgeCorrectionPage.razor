@@ -1,0 +1,15 @@
+@page "/knowledge/{Id:guid}/correct"
+@attribute [Authorize]
+@inject KnowledgeCorrectionService Corrections
+@inject KnowledgeService Knowledge
+@inject WorkspaceService Workspace
+<PageTitle>@T["知识校对"]</PageTitle><div class="heading"><h1>@T["知识校对"]</h1><a class="button" href="knowledge/@Id">@T["返回资料"]</a></div><Feedback Error="@error" Success="@success" Busy="busy"/>
+@if(correction is not null){<section class="panel"><div class="panel-body"><p>@T["校对保留原件、页位置和 OCR 证据；新正文索引成功后才用于检索。"]</p><a class="button" href="files/knowledge/@correction.SourceVersionId">@T["下载来源原件"]</a><fieldset disabled="@(busy||!editable)">@for(var i=0;i<sections.Count;i++){var index=i;<label>@sections[index].Location<textarea rows="8" value="@sections[index].Text" @onchange="e=>Change(index,e.Value?.ToString()??string.Empty)" maxlength="200000"></textarea></label>@if(sections[index].Ocr?.NeedsReview==true){<p class="warning">@sections[index].Ocr!.Reason</p>}}<label>@T["校对原因"]<textarea @bind="reason" maxlength="1000" rows="2"></textarea></label><div class="actions"><button class="button" @onclick="Save">@T["保存校对"]</button><button class="button primary" @onclick="Submit" disabled="@(correction.Revision==0)">@T["保存并提交重新索引"]</button></div></fieldset></div></section>}
+@code{
+ [Parameter]public Guid Id{get;set;}KnowledgeCorrection? correction;List<KnowledgeSection> sections=[];string reason="";bool busy,editable;string? error,success;
+ protected override async Task OnParametersSetAsync()=>await Load();
+ async Task Load(){correction=null;try{var a=await Workspace.MeAsync();var d=await Knowledge.GetAsync(Id);editable=a.Has("knowledge.write")&&d.OwnerId==a.Id;correction=await Corrections.GetPageAsync(Id);sections=correction.Sections;reason=correction.Reason;}catch(RuleViolation ex){error=ex.Message;}}
+ void Change(int index,string text)=>sections[index]=sections[index] with{Text=text};
+ Task Save()=>Run(false);Task Submit()=>Run(true);
+ async Task Run(bool submit){if(busy||correction is null)return;busy=true;error=success=null;try{await Corrections.SavePageAsync(new(Id,correction.SourceVersionId,correction.Revision,Guid.NewGuid(),reason,sections));var saved=await Corrections.GetPageAsync(Id);if(submit)await Corrections.SubmitAsync(Id,saved.Revision,Guid.NewGuid());await Load();success=submit?"校对已提交，等待新索引成功切换。":"校对修订已保存。";}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}}
+}

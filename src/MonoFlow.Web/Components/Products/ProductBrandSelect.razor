@@ -1,0 +1,8 @@
+<label>@T[Label]<select value="@Value" @onchange="Change"><option value="">@(EmptyLabel.Length>0?EmptyLabel:T["未选择"])</option>@foreach(var item in Items.Where(b=>b.Active||b.Id==Value)){<option value="@item.Id">@item.Name @(item.Active?"":T["（停用）"])</option>}</select></label>
+@code{
+ [Parameter]public Guid? Value{get;set;}[Parameter]public EventCallback<Guid?> ValueChanged{get;set;}
+ [Parameter]public IReadOnlyList<ProductBrand> Items{get;set;}=[];
+ [Parameter]public string Label{get;set;}="厂商／品牌";
+ [Parameter]public string EmptyLabel{get;set;}="";
+ Task Change(ChangeEventArgs e)=>ValueChanged.InvokeAsync(Guid.TryParse(e.Value?.ToString(),out var id)?id:null);
+}

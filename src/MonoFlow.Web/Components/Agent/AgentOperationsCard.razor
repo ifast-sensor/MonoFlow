@@ -1,0 +1,82 @@
+@using System.Text.Json
+@using System.Text.Json.Nodes
+@if(plan is {Steps:not null}){<section class="panel operations-card proposal-card agent-proposal-card"><div class="panel-head"><h2>@T[Proposal.State=="confirmed"?"组合操作结果":"组合操作确认"]</h2><span class="tag">@T[AgentProposalPresentation.State(Proposal)]</span></div><div class="panel-body">
+@if(ShowControls&&AgentProposalPresentation.CanReview(Proposal)){<p>@T["以下操作统一确认、整组执行；任一项校验失败，整组不保存。"]</p>}else if(Proposal.State=="confirmed"){<p>@T["以下操作已完成，可展开查看明细及执行结果。"]</p>}
+@if(AgentProposalPresentation.CanReview(Proposal)&&plan.Steps.Any(s=>s.Proposal.Operation=="action")){<p class="muted" role="status">@T["确认后会执行以下单据动作。"]</p>}
+@foreach(var group in plan.Steps.GroupBy(GroupKey)){
+ <details class="operation-group" open="@(ShowControls&&AgentProposalPresentation.CanReview(Proposal))"><summary><strong>@(group.Count()==1&&group.First().Proposal.Operation=="specifications"?StepKind(group.First()):GroupTitle(group.Key))</strong><span>@(group.Count()==1?T["1 项操作"]:T.Format("{0} 项操作",group.Count()))</span></summary>
+ @foreach(var step in group){<div class="operation-step"><p><strong>@T.Format("第 {0} 项",plan.Steps.ToList().IndexOf(step)+1)</strong><span class="muted"> · @StepSummary(step)</span>@if(step.DependsOn.Length>0){<span class="muted"> · @T["依赖"] @string.Join("、",step.DependsOn.Select(key=>T.Format("第 {0} 项",plan.Steps.ToList().FindIndex(s=>s.Key==key)+1)))</span>}</p><AgentProposalCard Proposal="Display(step)" Busy="true" ShowControls="false"/></div>}
+ </details>
+}
+@if(ShowControls&&AgentProposalPresentation.CanReview(Proposal)){
+ @if(Prechecked.HasDelegate){<div class="actions"><button class="button" disabled="@(Busy||checking)" @onclick="RunPrecheck">@T[checking?"正在核对…":"核对来源与版本"]</button></div>}
+ @if(precheck is not null){
+  @if(precheck.Ready){
+   <p class="muted" role="status">@T.Format("已核对 {0} 项，均可执行；业务尚未保存。",precheck.Steps.Count)</p>
+  }else{
+   <div class="error" role="alert">
+    <p>@precheck.Message</p>
+    @foreach(var failed in precheck.Steps.Where(s=>s.Status=="conflict")){
+     var index=plan.Steps.ToList().FindIndex(s=>s.Key==failed.Key)+1;
+     <p><strong>@T.Format("第 {0} 项",index)</strong><span> · @failed.Tool</span></p>
+     @if(failed.Differences is {Count:>0}){
+      <ul>@foreach(var difference in failed.Differences){<li>@difference</li>}</ul>
+     }
+    }
+   </div>
+   @if(precheck.Steps.Any(s=>s.Status=="conflict")&&RecheckRequested.HasDelegate){<p class="muted">@T["会重新读取冲突来源并让小易再核对一次；不会自动确认或保存。"]</p><div class="actions"><button class="button" disabled="@(Busy||checking)" @onclick="()=>RecheckRequested.InvokeAsync()">@T["让小易重新核对并更新这张卡"]</button></div>}
+  }
+ }
+ <p class="muted">@T.Format("有效期至 {0}。确认时重新检查全部来源和版本。",Proposal.ExpiresAt.ToLocalTime().ToString("HH:mm"))</p><AgentReviewControls ApprovalReady="Proposal.ApprovalReady" ReviewKey="@(Proposal.Id+"/"+Proposal.Hash)" Busy="Busy" ReviewText='@T["我已逐项核对明细、状态变化、依赖关系和关联原件"]' ConfirmText='@T.Format("确认执行 {0} 项操作",plan.Steps.Count)' Confirmed="Confirmed" Cancelled="Cancelled"/>}
+else if(Proposal.State=="confirmed"){<div class="actions">@foreach(var step in plan.Steps.Where(s=>s.Proposal.Operation!="attachment"&&!s.Proposal.ResultUnavailable).DistinctBy(s=>(s.Proposal.Operation=="convert"?"order":s.Proposal.Kind,s.ResultId))){<a class="button" href="@Url(step)">@T[step.Proposal.Kind is "file" or "customer" or "product" or "category" or "parameter" or "product_alias" or "product_brand" or "signing_party" or "knowledge"?"查看资料 →":"查看单据 →"] @step.Proposal.ResultNumber</a>}</div>}
+</div></section>}
+@code{
+ [Parameter,EditorRequired]public AgentProposal Proposal{get;set;}=null!;[Parameter]public bool ShowControls{get;set;}=true;
+ [Parameter]public bool Busy{get;set;}[Parameter]public EventCallback Confirmed{get;set;}[Parameter]public EventCallback Cancelled{get;set;}
+ [Parameter]public AgentOperationsPrecheck? Precheck{get;set;}[Parameter]public EventCallback Prechecked{get;set;}[Parameter]public EventCallback RecheckRequested{get;set;}
+ AgentOperationsPlan? plan;AgentOperationsPrecheck? precheck;bool checking;string? loaded;
+ protected override void OnParametersSet(){
+  try{plan=JsonSerializer.Deserialize<AgentOperationsPlan>(Proposal.PreviewJson);}catch(JsonException){plan=null;}
+  var key=Proposal.Id+"/"+Proposal.Hash;if(loaded!=key){loaded=key;precheck=Precheck;}
+  else if(Precheck is not null)precheck=Precheck;
+ }
+ async Task RunPrecheck(){if(checking||Busy)return;checking=true;try{await Prechecked.InvokeAsync();}finally{checking=false;}}
+ AgentProposal Display(AgentOperationStep step)=>Proposal.State=="confirmed"?step.Proposal:AgentProposalPresentation.DisplayStep(plan!,step,T["确认后生成"]);
+ string StepKind(AgentOperationStep step)=>step.Proposal.Operation switch{"action" or "specifications" or "receipt" or "invoice" or "archive_import"=>T[AgentProposalPresentation.Action(step.Proposal)],"create"=>T["新建"],"update"=>T["修改"],"attachment"=>T["关联原件"],"convert"=>T["转单"],"share" or "comment" or "attachment_remove" or "attachment_receipt"=>T["协作"],_=>T["操作"]};
+ string StepSummary(AgentOperationStep step)
+ {
+  try{
+  var node=JsonNode.Parse(Display(step).PreviewJson);var parts=new List<string>{StepKind(step)};
+  if(step.Proposal.Operation=="action"){
+   if(Text(node,"ActionLabel") is not {Length:>0}&&Text(node,"Action") is {Length:>0} action)parts.Add(action);
+   if(Text(node,"Before") is {Length:>0} before&&Text(node,"After") is {Length:>0} after)parts.Add(before+" → "+after);
+  }else{
+   if(Text(node,"OrderNumber") is {Length:>0} order&&order!=T["确认后生成"])parts.Add(T.Format("来源订单 {0}",order));
+   if(Long(node,"OrderVersion") is long orderVersion&&orderVersion>0)parts.Add(T.Format("来源版本 {0}",orderVersion));
+   if(Text(node,"CustomerName") is {Length:>0} customer)parts.Add(T.Format("客户 {0}",customer));
+   if(Long(node,"CustomerVersion") is long customerVersion&&customerVersion>0)parts.Add(T.Format("客户版本 {0}",customerVersion));
+   if(Text(node,"Number") is {Length:>0} number)parts.Add(number);
+   if(Long(node,"Version") is long version&&version>0)parts.Add(T.Format("版本 {0}",version));
+  }
+  return string.Join(" · ",parts.Distinct());
+  }catch(JsonException){return StepKind(step);}
+ }
+ static string? Text(JsonNode? node,string key){try{return node?[key]?.GetValue<string>();}catch{return null;}}
+ static long? Long(JsonNode? node,string key){try{return node?[key]?.GetValue<long>();}catch{return null;}}
+ string GroupKey(AgentOperationStep step)
+ {
+  if(step.Proposal.Kind=="order"&&step.Proposal.Operation=="create"||step.Proposal.Operation=="convert")return step.Key;
+  foreach(var key in step.DependsOn){var dependency=plan!.Steps.Single(s=>s.Key==key);var group=GroupKey(dependency);if(group.Length>0)return group;}
+  return "";
+ }
+ string GroupTitle(string key)
+ {
+  if(key.Length==0)return T[plan!.Steps.Any(s=>s.Proposal.Kind is "customer" or "product" or "category" or "parameter" or "product_alias" or "product_brand" or "signing_party")?"基础资料":plan.Steps.All(s=>s.Proposal.Kind=="knowledge")?"产品资料":"业务操作"];
+  var step=plan!.Steps.Single(s=>s.Key==key);var customer=step.Proposal.Operation=="convert"?JsonSerializer.Deserialize<AgentQuoteConversionPreview>(step.Proposal.PreviewJson)!.CustomerName:JsonSerializer.Deserialize<AgentQuotePreview>(step.Proposal.PreviewJson)!.CustomerName;
+  var contract=plan.Steps.Any(s=>GroupKey(s)==key&&s.Proposal.Kind=="contract");
+  var title=step.Proposal.Operation=="convert"?(contract?"报价转订单并关联合同":"报价转订单"):(contract?"新建销售订单并关联合同":"新建销售订单");
+  return customer+" · "+T[title];
+ }
+ static string FileUrl(AgentProposal p){var d=JsonSerializer.Deserialize<FileRenameDraft>(p.PayloadJson)!;return d.Source=="conversation"?"/files/conversation/"+d.Id:"/knowledge/"+d.DocumentId;}
+ static string Url(AgentOperationStep s)=>s.Proposal.Operation is "attachment_replace" or "attachment_cleanup"?new BusinessTarget(s.Proposal.Kind,JsonSerializer.Deserialize<AgentMaintenancePreview>(s.Proposal.PreviewJson)!.Id).Url:s.Proposal.Kind=="file"?FileUrl(s.Proposal):s.Proposal.Kind=="customer_activity"?"/customers/"+JsonSerializer.Deserialize<CustomerActivityDraft>(s.Proposal.PayloadJson)!.CustomerId+"/activities":s.Proposal.Kind=="automation"?"/scheduled-tasks":s.Proposal.Kind=="product_alias"?AgentAliasPresentation.Url(s.Proposal):s.Proposal.Kind=="signing_party"?"/system/signing-parties":s.Proposal.Kind=="product_brand"?"/products/brands":s.Proposal.Kind=="category"?"/products/categories":s.Proposal.Kind=="parameter"?"/products/parameter-definitions":"/"+((s.Proposal.Operation=="convert"?"order":s.Proposal.Kind) switch{"knowledge"=>"knowledge","customer"=>"customers","product"=>"products","quotation"=>"quotations","order"=>"orders","contract"=>"contracts","shipment"=>"shipments","loan"=>"loans",_=>throw new InvalidOperationException("Unknown proposal kind")})+"/"+s.ResultId;
+}

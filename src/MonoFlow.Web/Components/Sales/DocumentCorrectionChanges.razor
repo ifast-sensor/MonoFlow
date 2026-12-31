@@ -1,0 +1,48 @@
+@using MonoFlow.Web.Components.Loans
+<p class="notice">@T["仅纠正系统录入，以下关联单据将一起更新。系统单据编号、签署原件及历史文件保持不变；租借归还状态按纠正后的未还数量核对。"]</p>
+<p><strong>@T["纠正原因"]：</strong>@Preview.Reason @if(!string.IsNullOrWhiteSpace(Preview.Basis)){<br/><strong>@T["依据"]：</strong>@Preview.Basis}</p>
+@foreach(var document in Preview.Documents){
+ <h3><DocumentTypeBadge Kind="@document.Kind"/> <a href="@(DocumentTypeUi.Url(document.Kind,document.Id))">@document.Number</a> · @T[State(document.Kind,document.Status)]</h3>
+ @if(document.HistoricalArchive&&document.Lines.Count>0){<p class="muted">@T["历史合同补录标的：合同约定总额和付款计划保持原值，本次不改原件、订单、审批或签署。"]</p>}
+ @if(document.CorrectedStatus is {} status){<p>@T["租借状态"]：@T[State(document.Kind,document.Status)] → <strong>@T[State(document.Kind,status)]</strong></p>}
+ @if(document.Contact is {} contact){<ContactChange Before="contact.Before" After="contact.After"/>}
+ @if(document.ExternalNumber is {} number){<p>@T["对方合同号"]：@(string.IsNullOrEmpty(number.Before)?"—":number.Before) → <strong>@(string.IsNullOrEmpty(number.After)?"—":number.After)</strong></p>}
+ @if(document.Owner is {} owner){
+  <p>@T["负责人"]：@owner.Before.Display → <strong>@owner.After.Display</strong></p>
+  <p class="muted">@T["按负责人授予的合同访问权限将随之调整。"]</p>
+ }
+ @if(document.SigningParty is {} party){
+  <p>@T["我方签约主体"]：@(string.IsNullOrEmpty(party.Before.Display)?"—":party.Before.Display) → <strong>@party.After.Display</strong></p>
+ }
+ @if(document.CorrectedDate is {} date){<p>@T["单据日期"]：@document.Date.ToString("yyyy-MM-dd") → <strong>@date.ToString("yyyy-MM-dd")</strong></p>}
+ @if(document.Totals is {} totals){<p>@T["明细含税合计"]：@SalesUi.Money(document.BeforeTotals?.Gross) → <strong>@SalesUi.Money(totals.Gross)</strong></p>}
+ @if(document.Amount is {} amount){<p>@T["合同金额"]：@SalesUi.Money(document.BeforeAmount) → <strong>@SalesUi.Money(amount)</strong></p>}
+ @if(document.InvalidatesSettlement){<p class="error-text">@T["修改已归档合同总额后，需重新复核结清。"]</p>}
+ @if(document.Lines.Count>0){<div class="table-wrap"><table><thead><tr><th>@T["明细"]</th><th>@T["修改前"]</th><th>@T["修改后"]</th></tr></thead><tbody>
+ @foreach(var line in document.Lines){<tr><td>@line.Position @if(line.Added){<span class="tag">@T["新增"]</span>}@if(line.Removed){<span class="tag red">@T["删除"]</span>}</td><td>
+  @if(line.Added){<p>—</p>}else{
+  <SpecificationSummary ProductName="@line.Before.ProductName" ProductCode="@line.Before.ProductCode" Json="@line.Before.SpecificationJson"/>
+  <p>@BusinessNumberFormatter.Quantity(line.Quantity) @line.Before.Unit</p>
+  @if(line.Description is not null){<p>@T["说明"]：@line.BeforeDescription</p>}@if(line.GroupName is not null){<p>@T["分组"]：@line.BeforeGroupName</p>}
+  @if(line.BeforeCommercial is {} before){@LinePrice(before)}
+  }
+ </td><td>
+  @if(line.Removed){<p>@T["删除"]</p>}else{
+  <SpecificationSummary ProductName="@line.After.ProductName" ProductCode="@line.After.ProductCode" Json="@line.After.SpecificationJson"/>
+  <p>@BusinessNumberFormatter.Quantity(line.CorrectedQuantity??line.Quantity) @line.After.Unit</p>
+  @if(line.Description is not null){<p>@T["说明"]：@line.Description</p>}@if(line.GroupName is not null){<p>@T["分组"]：@line.GroupName</p>}
+  @if(line.Commercial is {} after){@LinePrice(after)}
+  }
+ </td></tr>}
+ </tbody></table></div>}
+ @if(document.Payments is {} payments){
+  <h4>@T["付款计划"]</h4>
+  <p class="muted">@T["分别展示修改前后的完整付款计划，请核对节点名称、顺序及付款条件。"]</p>
+  <div class="table-wrap"><table class="payment-plan-comparison"><thead><tr><th>@T["修改前"]</th><th>@T["修改后"]</th></tr></thead><tbody><tr>
+   <td><PaymentPlanSummary Payments="@(document.BeforePayments??[])"/></td><td><PaymentPlanSummary Payments="payments"/></td>
+  </tr></tbody></table></div>
+ }
+}
+@code{
+ RenderFragment LinePrice(SalesLine line)=>@<p>@T[line.GrossUnitPrice.HasValue?"含税单价":"未税单价"]：@(PricingCalculator.HasRecordedPrice(line)?T.Price(line.GrossUnitPrice??line.UnitPrice):T["未记录"]) · @T["税率 %"]：@(line.TaxRate?.ToString()??"—") · @T["减免 %"]：@(line.DiscountPercent?.ToString()??"—") · @T["含税金额"]：@SalesUi.Money(line.Gross)</p>;
+ [Parameter,EditorRequired]public DocumentCorrectionPreview Preview{get;set;}=null!;static string State(string kind,string status)=>kind=="loan"?LoanUi.State(status):SalesUi.State(status);}

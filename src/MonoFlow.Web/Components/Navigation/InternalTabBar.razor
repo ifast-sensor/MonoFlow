@@ -1,0 +1,24 @@
+@inject IJSRuntime JS
+<div class="internal-tabs @DocumentTypeUi.Css(Kind)" role="tablist" aria-label="@T[Label]" @ref="tabList">
+    @foreach(var tab in Items)
+    {
+        var selected = tab.Path == Selected;
+        <button @key="tab.Path" type="button" role="tab" id="@tab.Id" aria-controls="@tab.PanelId"
+                aria-selected="@(selected ? "true" : "false")" tabindex="@(selected ? 0 : -1)"
+                disabled="@Busy" @onclick="()=>SelectedChanged.InvokeAsync(tab.Path)">@T[tab.Label]</button>
+    }
+</div>
+@code {
+    [Parameter] public IReadOnlyList<InternalTab> Items { get; set; } = [];
+    [Parameter] public string Selected { get; set; } = "";
+    [Parameter] public string Label { get; set; } = "单据详情";
+    [Parameter] public string? Kind { get; set; }
+    [Parameter] public bool Busy { get; set; }
+    [Parameter] public EventCallback<string> SelectedChanged { get; set; }
+    ElementReference tabList;
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        try { await JS.InvokeVoidAsync("monoInternalTabs.sync", tabList); }
+        catch(JSDisconnectedException) { }
+    }
+}

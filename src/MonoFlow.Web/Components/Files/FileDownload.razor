@@ -1,0 +1,11 @@
+@inject IJSRuntime JS
+@inject OperationNotices Notices
+<button type="button" class="@CssClass" disabled="@(busy||Disabled)" @onclick="Download">@T[busy?"准备下载…":Label]</button>
+@code{
+ [Parameter,EditorRequired]public string Url{get;set;}="";
+ [Parameter,EditorRequired]public string Label{get;set;}="";
+ [Parameter]public string CssClass{get;set;}="button";
+ [Parameter]public bool Disabled{get;set;}
+ bool busy;
+ async Task Download(){if(busy||Disabled)return;busy=true;Notices.Show("正在准备下载文件，请稍候…","info");try{var result=await JS.InvokeAsync<string>("monoFiles.download",Url);Notices.Show(result=="ok"?"文件已发送到浏览器，请在下载列表中查看。":result=="access"?"文件不可访问或登录已失效，请刷新后重试。":"文件下载失败，请稍后重试。",result=="ok"?"success":"error");}catch(JSException){Notices.Show("文件下载失败，请稍后重试。","error");}finally{busy=false;}}
+}

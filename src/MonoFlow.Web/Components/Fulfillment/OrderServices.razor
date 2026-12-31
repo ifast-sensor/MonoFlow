@@ -1,0 +1,24 @@
+@inject ServiceCompletionService Service
+@if(Document.Lines.Any(l=>l.Kind==ProductKinds.Service)){
+<section class="panel"><div class="panel-head"><h2>@T["服务完成"]</h2></div><Feedback Error="@error" Busy="busy"/>
+<div class="table-wrap"><table><thead><tr><th>@T["服务"]</th><th>@T["数量"]</th><th>@T["已完成"]</th><th>@T["已终止"]</th><th>@T["剩余"]</th><th></th></tr></thead><tbody>
+@foreach(var line in Document.Lines.Where(l=>l.Kind==ProductKinds.Service)){<tr><td class="text-cell"><SpecificationSummary ProductName="@line.ProductName" ProductCode="@line.ProductCode" Description="@line.Description" Json="@line.SpecificationJson"/></td><td>@QuantityRules.Format(line.Quantity) @T[line.Unit]</td><td>@QuantityRules.Format(line.ServiceCompletedQuantity)</td><td>@QuantityRules.Format(line.TerminatedQuantity)</td><td>@QuantityRules.Format(line.RemainingQuantity)</td><td>@if(CanWrite&&line.RemainingQuantity>0){<button class="button" disabled="@busy" @onclick="()=>Begin(line)">@T["登记完成"]</button>}</td></tr>}
+</tbody></table></div>
+@if(selected is not null||reversing is not null){<div class="panel-body"><fieldset disabled="@busy"><div class="form-grid">
+@if(selected is not null){<label>@T["本次完成数量"]<input type="number" min="@QuantityRules.Step(selected.Unit)" step="@QuantityRules.Step(selected.Unit)" max="@selected.RemainingQuantity" @bind="quantity"/></label><label>@T["完成日期"]<DateInput @bind-Value="date"/></label>}
+<label class="wide">@T[reversing is null?"完成说明":"撤销原因"]<textarea @bind="note" maxlength="1000" rows="2"></textarea></label></div><div class="actions"><button class="button primary" @onclick="Save">@T[reversing is null?"确认完成":"确认撤销"]</button><button class="button" @onclick="Cancel">@T["取消"]</button></div></fieldset></div>}
+@if(history.Count>0){<FoldPanel Title="服务完成记录"><div class="table-wrap"><table><thead><tr><th>@T["日期"]</th><th>@T["服务"]</th><th>@T["数量"]</th><th>@T["说明"]</th><th>@T["办理人"]</th><th></th></tr></thead><tbody>@foreach(var r in history){<tr><td>@r.CompletedDate.ToString("yyyy-MM-dd")</td><td>@Document.Lines.Single(l=>l.Id==r.OrderItemId).ProductName</td><td>@QuantityRules.Format(r.Quantity)</td><td class="text-cell">@r.Note @if(r.Reversed){<small>@T["已撤销"] · @r.Reason</small>}</td><td>@r.Actor</td><td>@if(CanWrite&&!r.Reversed){<button class="button" disabled="@busy" @onclick="()=>BeginReverse(r)">@T["撤销"]</button>}</td></tr>}</tbody></table></div></FoldPanel>}
+</section>}
+@code{
+ [Parameter,EditorRequired] public SalesDocument Document{get;set;}=null!;
+ [Parameter,EditorRequired] public Actor Actor{get;set;}=null!;
+ [Parameter] public EventCallback Updated{get;set;}
+ [Parameter] public bool Disabled{get;set;}
+ IReadOnlyList<ServiceCompletion> history=[];SalesLine? selected;ServiceCompletion? reversing;decimal quantity;DateOnly date=BusinessDate.Today;string note="";string? error;bool busy;Guid key;long loadedVersion=-1;Guid loadedId;
+ bool CanWrite=>!Disabled&&Document.Status=="confirmed"&&ResourceAuthorization.For("order",Document.Access).Can(Actor,"order.service.complete");
+ protected override async Task OnParametersSetAsync(){if(loadedId==Document.Id&&loadedVersion==Document.Version)return;loadedId=Document.Id;loadedVersion=Document.Version;Cancel();try{history=await Service.HistoryAsync(Document.Id);}catch(RuleViolation ex){error=ex.Message;}}
+ void Begin(SalesLine line){Cancel();selected=line;quantity=0;date=BusinessDate.Today;key=Guid.NewGuid();}
+ void BeginReverse(ServiceCompletion record){Cancel();reversing=record;key=Guid.NewGuid();}
+ void Cancel(){selected=null;reversing=null;note="";error=null;}
+ async Task Save(){if(busy||!CanWrite)return;busy=true;error=null;try{if(reversing is not null)await Service.ReverseAsync(new(Document.Id,Document.Version,key,reversing.Id,note));else if(selected is not null)await Service.ConfirmAsync(new(Document.Id,Document.Version,key,selected.Id,quantity,date,note));Cancel();await Updated.InvokeAsync();}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}}
+}

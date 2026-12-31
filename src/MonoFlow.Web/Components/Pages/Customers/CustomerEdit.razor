@@ -1,0 +1,45 @@
+@page "/customers/new"
+@page "/customers/{Id:guid}/profile"
+@attribute [Authorize]
+@inject WorkspaceService Service
+@inject NavigationManager Navigation
+@inject OperationNotices Notices
+@if(!Embedded){<PageTitle>@T["客户档案 | 易单"]</PageTitle>
+<div class="heading"><div><h1>@(Id is null?T["新建客户"]:model.Name)</h1><p>@T["基本资料、联系人和地址分别维护"]</p></div><a class="button" href="customers">@T["返回列表"]</a></div>
+
+}
+<InternalTabs Busy="busy" Enabled="@(!Embedded)">
+<Feedback Error="@error" Success="@success" Busy="busy"/>
+@if(ready&&canWrite){<section class="panel"><div class="panel-body"><button type="button" class="button" @onclick="CheckSimilar" disabled="@busy">@T["检查相似客户"]</button><p class="muted">@T["只核对当前可见范围的相同名称或税号，不会自动合并。"]</p>@if(similarChecked&&similar.Count==0){<p>@T["当前可见范围未发现相似客户。"]</p>}@foreach(var c in similar){<p><a href="customers/@c.Id">@c.Code · @c.Name</a></p>}</div></section>}
+
+@if(ready){<EditForm @onchange="StateHasChanged" id="@FormId" Model="model" OnSubmit="Save" FormName="customer"><fieldset disabled="@(!canWrite || busy)"><section class="panel"><div class="panel-head"><h2>@T["基本资料"]</h2><label class="check"><InputCheckbox @bind-Value="model.Active"/>@T["启用"]</label></div><div class="panel-body form-grid"><label>@T[Id is null?"客户编码（选填）":"客户编码"]<InputText @bind-Value="model.Code" @bind-Value:after="()=>codeError=null" @onblur="CheckCode" maxlength="60" placeholder='@(Id is null?T["留空自动生成"]:null)'/>@if(Id is null){<span class="muted">@T.Format("留空按年份自动编号，例如 {0}","C"+BusinessDate.Today.Year+"0001")</span>}@if(codeError is not null){<span class="error-text">@T[codeError]</span>}</label><label>@T["客户名称"]<input @bind="model.Name" maxlength="120" @bind:event="oninput"/></label><label>@T["简称"]<input @bind="model.ShortName" maxlength="60" @bind:event="oninput"/></label><label>@T["客户类型"]<InputSelect @bind-Value="model.CustomerType"><option value="企业">@T["企业"]</option><option value="个人">@T["个人"]</option><option value="其他">@T["其他"]</option></InputSelect></label><label>@T["税号"]<input @bind="model.TaxNo" maxlength="40" @bind:event="oninput"/></label><label>@T["付款条款"]<input @bind="model.PaymentTerms" maxlength="1000" @bind:event="oninput"/></label></div></section>
+<section class="panel"><div class="panel-head"><h2>@T["银行资料"]</h2></div><div class="panel-body form-grid"><BankDetailsFields Editable="true" @bind-AccountName="model.AccountName" @bind-BankName="model.BankName" @bind-BankAccount="model.BankAccount" @bind-BankCode="model.BankCode"/></div></section>
+<section class="panel customer-contacts"><div class="panel-head"><h2>@T["联系人"]</h2><button class="button" type="button" @onclick="()=>model.Contacts.Add(new())">@T["添加联系人"]</button></div><div class="panel-body">@foreach(var c in model.Contacts){<div class="child-row" @key="c.Id"><label>@T["姓名"]<input @bind="c.Name" @bind:event="oninput"/></label><label>@T["职务"]<input @bind="c.JobTitle" maxlength="100" @bind:event="oninput"/></label><label>@T["电话"]<input @bind="c.Phone" @bind:event="oninput"/></label><label>@T["邮箱"]<input @bind="c.Email" @bind:event="oninput"/></label><div class="contact-row-actions"><label class="check"><InputCheckbox @bind-Value="c.Primary"/>@T["主联系人"]</label><label class="check"><InputCheckbox @bind-Value="c.Active"/>@T["启用"]</label>@if(canWrite){<button class="button danger child-remove" type="button" aria-label="@T.Format("删除联系人 {0}",c.Name)" @onclick="()=>RemoveContact(c)">@T["删除"]</button>}</div></div>}@if(model.Contacts.Count==0){<p class="muted">@T["尚未添加联系人"]</p>}</div></section>
+<section class="panel customer-addresses"><div class="panel-head"><h2>@T["地址"]</h2><button class="button" type="button" @onclick="()=>model.Addresses.Add(new())">@T["添加地址"]</button></div><div class="panel-body">@foreach(var a in model.Addresses){<div class="address-card" @key="a.Id"><div class="form-grid address-fields"><label>@T["地址名称"]<input @bind="a.Label" @bind:event="oninput"/></label><label>@T["收件人"]<input @bind="a.Recipient" @bind:event="oninput"/></label><label>@T["电话"]<input @bind="a.Phone" @bind:event="oninput"/></label><label>@T["邮编"]<input @bind="a.PostalCode" maxlength="20" @bind:event="oninput"/></label><label>@T["国家 / 地区"]<input @bind="a.Country" maxlength="80" @bind:event="oninput"/></label><label>@T["省"]<input @bind="a.Province" maxlength="80" @bind:event="oninput"/></label><label>@T["市"]<input @bind="a.City" maxlength="80" @bind:event="oninput"/></label><label>@T["区"]<input @bind="a.District" maxlength="80" @bind:event="oninput"/></label><label class="wide">@T["详细地址"]<input @bind="a.Line" @bind:event="oninput"/></label></div><div class="actions"><label class="check"><InputCheckbox @bind-Value="a.DefaultShipping"/>@T["默认收货"]</label><label class="check"><InputCheckbox @bind-Value="a.DefaultBilling"/>@T["默认开票"]</label><label class="check"><InputCheckbox @bind-Value="a.Active"/>@T["启用"]</label>@if(canWrite){<button class="button danger child-remove" type="button" aria-label="@T.Format("删除地址 {0}",a.Label)" @onclick="()=>RemoveAddress(a)">@T["删除"]</button>}</div></div>}@if(model.Addresses.Count==0){<p class="muted">@T["尚未添加地址"]</p>}</div></section>
+@if(canWrite&&!Embedded){<FormSaveBar Dirty="FormDirty" Busy="busy"><button class="button primary" type="submit">@T[(busy?"保存中…":"保存客户")]</button></FormSaveBar>}</fieldset></EditForm>}
+</InternalTabs>
+@code{
+string savedForm="";
+string FormFingerprint()=>System.Text.Json.JsonSerializer.Serialize(model);
+bool FormDirty=>Id is null||savedForm!=FormFingerprint();
+[Parameter]public bool Embedded{get;set;}[Parameter]public string? FormId{get;set;}[Parameter]public EventCallback<Guid> Saved{get;set;}[Parameter]public EventCallback StateChanged{get;set;}public bool Busy=>busy;public bool Dirty=>ready&&savedForm!=FormFingerprint();public bool CanSave=>ready&&canWrite;bool initialized;Guid? loadedId;[Parameter]public Guid? Id{get;set;} Customer model=new();bool ready,canWrite,busy;string? error,success,codeError;
+HashSet<Guid> savedContacts=[],savedAddresses=[];
+void TrackDetails(){savedContacts=model.Version>0?model.Contacts.Select(x=>x.Id).ToHashSet():[];savedAddresses=model.Version>0?model.Addresses.Select(x=>x.Id).ToHashSet():[];}
+async Task RemoveContact(Contact contact){
+ var hadEdits=FormDirty;
+ if(!canWrite||busy)return;error=success=null;
+ if(Embedded||!savedContacts.Contains(contact.Id)){model.Contacts.Remove(contact);return;}
+ busy=true;await StateChanged.InvokeAsync();try{model.Version=await Service.RemoveCustomerContactAsync(model.Id,model.Version,contact.Id);model.Contacts.Remove(contact);savedContacts.Remove(contact.Id);if(!hadEdits)savedForm=FormFingerprint();success="联系人已删除";}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;await StateChanged.InvokeAsync();}
+}
+async Task RemoveAddress(Address address){
+ var hadEdits=FormDirty;
+ if(!canWrite||busy)return;error=success=null;
+ if(Embedded||!savedAddresses.Contains(address.Id)){model.Addresses.Remove(address);return;}
+ busy=true;await StateChanged.InvokeAsync();try{model.Version=await Service.RemoveCustomerAddressAsync(model.Id,model.Version,address.Id);model.Addresses.Remove(address);savedAddresses.Remove(address.Id);if(!hadEdits)savedForm=FormFingerprint();success="地址已删除";}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;await StateChanged.InvokeAsync();}
+}
+protected override async Task OnParametersSetAsync(){if(Embedded&&initialized&&loadedId==Id)return;initialized=true;loadedId=Id;ready=false;error=success=codeError=null;try{var actor=await Service.MeAsync();model=Id is null?new(){CompanyId=actor.CompanyId,OwnerId=actor.Id}:await Service.CustomerAsync(Id.Value);canWrite=ResourceAuthorization.For("customer",model.Access).Can(actor,"customer.write");if(Id is null)ResourceAuthorization.For("customer",model.Access).Require(actor,"customer.write");TrackDetails();savedForm=FormFingerprint();ready=true;}catch(RuleViolation ex){error=ex.Message;}finally{await StateChanged.InvokeAsync();}}
+IReadOnlyList<Customer> similar=[];bool similarChecked;
+async Task CheckSimilar(){if(busy)return;busy=true;error=null;try{similar=await Service.SimilarCustomersAsync(model.Id,model.Name,model.TaxNo);similarChecked=true;}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;await StateChanged.InvokeAsync();}}
+async Task CheckCode(){if(busy||!canWrite)return;var entered=model.Code;try{var normalized=await Service.CheckCustomerCodeAsync(model.Id,entered);if(model.Code==entered){model.Code=normalized;codeError=null;}}catch(RuleViolation ex){if(model.Code==entered)codeError=ex.Message;}}
+async Task Save(){if(busy)return;busy=true;await StateChanged.InvokeAsync();error=success=null;try{var id=await Service.SaveCustomerAsync(model);if(Embedded){await Saved.InvokeAsync(id);Notices.Show("客户已保存");return;}if(Id is null){Notices.Show("客户已保存");Navigation.NavigateTo($"customers/{id}");}else{model=await Service.CustomerAsync(id);TrackDetails();savedForm=FormFingerprint();success="客户已保存";}}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;await StateChanged.InvokeAsync();}}
+}

@@ -1,0 +1,46 @@
+@inject DeliveryWorkService Work
+@if(!denied)
+{
+<section class="panel delivery-work-panel">
+ <div class="panel-head"><h2>@T["交付事项"] <span class="tag">@items.Count</span></h2><div class="actions"><button type="button" class="button" disabled="@busy" @onclick="Refresh">@T["刷新"]</button></div></div>
+ <CascadingValue Name="FeedbackInline" Value="true"><Feedback Error="@(pending is null?error:null)" Success="@success" Busy="@(busy&&pending is null)"/></CascadingValue>
+ @if(loaded){
+ <div class="panel-body"><p class="muted">@T["人工指派的交付工作；发货与签收记录请查看发货单。"]</p></div>
+ @if(items.Count==0&&error is null){<EmptyState Title="暂未指派交付事项" Description="发货和签收记录仍保留在本订单的发货记录中。"/>}
+ @foreach(var item in items){<article class="delivery-work-item" @key="item.Id"><div class="delivery-work-title"><h3>@item.Title</h3><span class="tag @(item.State=="completed"?"green":"")">@T[item.State=="open"?"待处理":item.State=="completed"?"已完成":"已取消"]</span></div><p class="muted">@item.Assignee · @(item.DueDate?.ToString("yyyy-MM-dd")??T["未约定日期"])@if(item.State=="completed"&&item.UpdatedAt!=default){<span> · @item.UpdatedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm")</span>}</p>@if(item.Note.Length>0){<p class="preserve-lines">@item.Note</p>}@if(item.CompletionNote.Length>0){<p class="preserve-lines"><strong>@T["处理结果"]：</strong>@item.CompletionNote</p>}
+ @if(item.State=="open"&&item.AssigneeId==Actor.Id&&Actor.Can("deliverywork.complete",Order.Access)&&Order.Status=="confirmed"){<button type="button" class="button" disabled="@busy" @onclick="()=>Begin(item)">@T["登记完成"]</button>}</article>}
+ }
+
+</section>
+@if(pending is not null){<DocumentActionDialog Title="登记交付事项完成" Error="@error" Busy="busy" Closed="Close"><p>@pending.Title · @pending.Assignee</p><label>@T["处理说明"]<textarea aria-label='@T["交付处理说明"]' @bind="completion" maxlength="2000" @bind:event="oninput"/></label><div class="actions"><button type="button" class="button" disabled="@busy" @onclick="Close">@T["取消"]</button><button type="button" class="button primary" disabled="@busy" @onclick="Complete">@T["确认完成事项"]</button></div></DocumentActionDialog>}
+}
+@code {
+ [Parameter,EditorRequired]public SalesDocument Order{get;set;}=default!;
+ [Parameter,EditorRequired]public Actor Actor{get;set;}=default!;
+ [Parameter]public EventCallback AccessDenied{get;set;}
+ IReadOnlyList<DeliveryWork> items=[];DeliveryWork? pending;
+ Guid loadedId;long loadedVersion=-1;bool busy,loaded,denied,accessDeniedPending;string? error,success;string completion="";Guid key;
+ protected override async Task OnParametersSetAsync(){if(loadedId==Order.Id&&loadedVersion==Order.Version)return;if(loadedId!=Order.Id){pending=null;loaded=false;success=null;}denied=false;accessDeniedPending=false;loadedId=Order.Id;loadedVersion=Order.Version;await Load();}
+ async Task Load(){
+  error=null;
+  try{items=await Work.GetAsync(Order.Id);loaded=true;}
+  catch(RuleViolation ex){
+   items=[];loaded=true;
+   // 页面缓存的订单权限可能已过期；权限拒绝交给父级重读，不在原地留错误块。
+   if(ex.Code=="access_denied"){denied=true;error=null;accessDeniedPending=true;return;}
+   error=ex.Message;
+  }
+ }
+ // 等本轮渲染完成后再通知父级重读协作信息。
+ protected override async Task OnAfterRenderAsync(bool firstRender){
+  if(!accessDeniedPending)return;
+  accessDeniedPending=false;
+  await AccessDenied.InvokeAsync();
+ }
+ async Task Refresh(){if(busy)return;busy=true;success=null;try{await Load();}finally{busy=false;}}
+
+ void Begin(DeliveryWork item){pending=item;completion="";key=Guid.NewGuid();error=success=null;}
+ void Close(){if(busy)return;pending=null;error=null;}
+
+ async Task Complete(){if(busy||pending is null)return;busy=true;error=success=null;try{await Work.CompleteAsync(Order.Id,pending.Id,pending.Version,key,completion);pending=null;await Load();success="交付事项已完成，处理说明已保留。";}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}}
+}

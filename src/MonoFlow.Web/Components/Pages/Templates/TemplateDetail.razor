@@ -1,0 +1,156 @@
+@page "/quotations/templates/{Id:guid}"
+@page "/contracts/templates/{Id:guid}"
+@page "/shipments/templates/{Id:guid}"
+@attribute [Authorize]
+@implements IDisposable
+@inject TemplateService Service
+@inject NavigationManager Navigation
+@inject IJSRuntime JS
+<PageTitle>@T["模板校对 | 易单"]</PageTitle><div class="heading template-heading"><div><h1>@(template?.Name??T["模板校对"])</h1>@if(template is not null){<p>@T[TemplateFields.KindLabel(template.Kind)] · @OfficeFileFormat.Label(template.Format) · R@(template.Revision) · @T[historical?"历史修订，只读":TemplateStatus.Label(template.State)]</p>}</div><a class="button" href="@($"{module}/templates")">@T["返回打印模板"]</a></div>@if(template is null){<CascadingValue Name="FeedbackInline" Value="true"><Feedback Error="@error" Success="@success" Busy="busy"/></CascadingValue>}
+@if(template is not null&&structure is not null&&mapping is not null)
+{
+ <section class="panel template-source"><div class="panel-body"><div class="source-toolbar"><div class="actions"><label class="check">@T["原件修订"]<select aria-label='@T["原件修订"]' value="@template.RevisionId" disabled="@busy" @onchange="ChangeRevision">@foreach(var r in revisions){<option value="@r.RevisionId">R@(r.Revision)@(previewTab=="original"?" · "+r.Filename:"")</option>}</select></label><FileDownload Url="@($"files/templates/{template.RevisionId}")" Label="下载原件"/><button class="button" disabled="@busy" @onclick="Refresh">@T["刷新"]</button>@if(!historical){<TemplateUploadDrawer Kind="@template.Kind" TemplateId="template.Id" Version="template.Version" Name="@template.Name" Disabled="@(busy||assistantBusy||Dirty)" Uploaded="Uploaded"/>}</div><button type="button" class="source-info-toggle" aria-expanded="@showSourceInfo" aria-controls="template-source-info" @onclick="()=>showSourceInfo=!showSourceInfo"><span aria-hidden="true">@(showSourceInfo?"▾":"▸")</span> @T["原件与分析信息"]</button></div><div id="template-source-info" class="source-info-body" hidden="@(!showSourceInfo)"><p class="muted">@T["原件始终保留。先整理字段，再核对并保存；完成后试打，确认效果再发布。"]</p>@if(template.ModelRevision is not null){<p class="muted">@T.Format("最近分析：{0} · 模型配置 {1} · 处理配置 {2}",template.ModelName,template.ModelRevision,template.PolicyRevision)</p>}@if(AnalysisNotes.Any()){<ul class="source-notes">@foreach(var note in AnalysisNotes){<li>@note</li>}</ul>}</div>@if(template.ErrorCode.Length>0){<p role="alert" class="error">@T[TemplateStatus.Error(template.ErrorCode)]</p>}@if(template.State=="analyzing"&&!historical){<p role="status">@T["小易正在整理字段，完成后请检查建议内容。"]@if(busy){<button class="button" @onclick="()=>cancellation?.Cancel()">@T["取消处理"]</button>}else{<span>@T["稍后点击“刷新进度”；超时任务可在刷新后重试。"]</span>}</p>}</div></section>
+ @if(structure.Blockers.Count>0){<section class="panel"><div class="panel-head"><h2>@T["需要处理的原件结构"]</h2></div><div class="panel-body"><ul>@foreach(var issue in structure.Blockers){<li>@issue</li>}</ul><p class="muted">@T["可以先整理字段；完成校对前需修改原文件并上传新修订。"]</p></div></section>}
+ <section class="panel review-workbench">
+ <div class="panel-head"><h2>@T["字段校对"]<small>@T.Format("已设置 {0} 处 · 待判断 {1} 处",Judged,Pending)</small></h2>@if(!historical){<div class="actions">@if(template.Kind=="quotation"){<button class="button" disabled="@(busy||assistantBusy||template.State=="analyzing")" @onclick="ApplyInclusiveQuote">@T["应用含税报价格式"]</button>}<button class="button" disabled="@(busy||assistantBusy||template.State=="analyzing")" @onclick="()=>Save(false)">@T["保存校对草稿"]</button><button class="button primary" disabled="@(busy||assistantBusy||template.State=="analyzing")" @onclick="()=>Save(true)">@T["完成字段校对"]</button></div>}</div>
+ <div class="panel-body">
+ <CascadingValue Name="FeedbackInline" Value="true"><Feedback Error="@error" Success="@success" Busy="busy"/></CascadingValue>
+ <div class="review-controls">
+  <div class="review-progress" role="status">
+   <span>@(MissingFields.Count==0?T["字段已齐全"]:T.Format("待补：{0}",string.Join("、",MissingFields.Select(f=>T[f.Label]))))</span>
+   <span>· @(mapping.Loops.Count>0?T.Format("{0} 个明细区域",mapping.Loops.Count):T["循环行未选"])</span>
+   @if(Pending>0){<span class="pill warn">@T.Format("待判断 {0}",Pending)</span>}
+   @if(StrayItemRows>0){<span class="pill warn" title="@T["循环行以外仍有明细绑定，请核对其用途后修改。"]">@T.Format("循环外明细绑定 {0} 行",StrayItemRows)</span><button class="button" disabled="@MappingLocked" title="@T["只改本次校对草稿，保存后生效"]" @onclick="ClearStrayRows">@T["将这些行标为清除"]</button>}
+  </div>
+  <TemplateReviewWarnings Kind="@template.Kind" Structure="@structure" Mapping="@mapping" OnSelect="Select"/>
+ </div>
+ @if(template.MappingJson.Length==0){<div class="review-intro"><span>@T["尚未整理字段，预览暂不显示样张值。可让小易提供建议，或查看原件校对。"]</span>@if(!historical){<button class="button" @onclick='()=>sideTab="assistant"'>@T["打开小易协助"]</button>}</div>}
+ <div class="workbench-grid">
+  <div class="workbench-preview"><div class="preview-mode"><strong>@T[previewTab=="filled"?"填充预览":"原件校对"]</strong><button class="text-button" type="button" @onclick='()=>previewTab=previewTab=="filled"?"original":"filled"'>@T[previewTab=="filled"?"查看原件":"返回填充预览"]</button></div><p class="muted" role="status">@T[previewTab=="filled"?"业务字段使用虚构数据，固定内容保留；点纸面位置可校对。":"正在查看原件，包含原样张的真实信息；仅用于核对。"]</p><TemplateWireframe FilledPreview="@(previewTab=="filled")" Structure="structure!" Mapping="mapping!" Kind="@template.Kind" SelectedKey="@selectedKey" OnSelect="Select" Stamp="@stamp"/>
+ <details class="panel-fold"><summary class="panel-head"><h2>@T["待判断内容"]<small>@T.Format("{0} 处",Pending)</small></h2><span class="fold-facts">@T["这些文字尚未决定用途，不会自动清除。"]</span></summary><div class="panel-body">
+  @if(Pending==0){<p class="muted">@T["没有待判断的文字。"]</p>}else{<ul class="clear-list">@foreach(var node in PendingQueue){<li><button class="button" @onclick="()=>Select(node.Key)">@node.Location</button><span>@SourceText(node)</span></li>}</ul>}
+ </div></details>
+  </div>
+  <aside class="workbench-inspector @(sideTab=="assistant"?"assistant-active":"")">
+   <InternalTabBar Label="模板校对侧栏" Items="sideTabs" Selected="@sideTab" SelectedChanged="value=>sideTab=value"/>
+   @if(sideTab=="inspect")
+   {
+   @if(SelectedNode is null||SelectedBinding is null)
+   {
+    <div class="inspector-empty"><b>@T["点纸面开始校对"]</b><p class="muted">@T["点击左侧任一位置，这里会显示它对应的业务字段。"]</p><button class="button" disabled="@(PendingQueue.Count==0)" @onclick="()=>MovePending(1)">@T["跳到第一处待判断"]</button></div>
+   }
+   else
+   {
+    var node=SelectedNode!;var binding=SelectedBinding!;var selectedRow=RowOf(node);
+    <div class="inspector" @key="node.Key">
+     <div class="inspector-head"><small>@node.Location</small><div class="inspector-source">@SourceText(node)</div></div>
+     @if(node.Formula is not null){<p class="muted">@T["此处为公式：请绑定业务字段或清除，输出使用系统计算值。"]</p>@if(previewTab=="original"){<code>@("="+node.Formula)</code>}}
+     <label>@T["此处内容用途"]<select aria-label="@T["此处内容用途"]" value="@binding.Field" disabled="@(busy||assistantBusy||historical||template.State=="analyzing")" @onchange="SetSelectedField"><option value="$review">@T["待判断"]</option><option value="$keep" disabled="@(node.Formula is not null)">@T["保留原文"]</option><option value="$text">@T["自定义固定文字"]</option><option value="$clear">@T["清除样张内容"]</option>@foreach(var f in TemplateFields.For(template.Kind,binding.Field is "item.brand" or "item.manufacturer")){<option value="@f.Code">@T[f.Label]</option>}</select></label>
+     @if(binding.Field.Length>0&&binding.Field[0]!='$'){<div class="inspector-code">@binding.Field</div>}
+     @if(binding.Confidence.HasValue){<small class="muted">@T.Format("小易建议的可信度 {0}",binding.Confidence.Value.ToString("P0"))</small>}
+     @if(binding.Field is not ("$review" or "$clear" or "$text")){<div class="affix"><input aria-label="@T.Format("前缀 {0}",node.Key)" @bind="binding.Prefix" @bind:after="BindingChanged" maxlength="80" placeholder='@T["前缀（可留空）"]' disabled="@(busy||assistantBusy||historical||template.State=="analyzing")"/><input aria-label="@T.Format("后缀 {0}",node.Key)" @bind="binding.Suffix" @bind:after="BindingChanged" maxlength="80" placeholder='@T["后缀（可留空）"]' disabled="@(busy||assistantBusy||historical||template.State=="analyzing")"/></div>}
+     @if(binding.Field=="$text"){<label>@T["固定文字"]<textarea aria-label="@T["固定文字"]" @bind="binding.Text" @bind:after="BindingChanged" rows="4" maxlength="4000" disabled="@(busy||assistantBusy||historical||template.State=="analyzing")"></textarea></label><small class="muted">@T["替换此处输出文字，原件保留。需要随产品变化时请选择业务字段。"]</small>}
+     @if(selectedRow is not null)
+     {
+      <div class="inspector-row">
+       <div class="inspector-row-head"><b>@(selectedRow.Role==TemplateRoles.Loop?T["明细区域"]:T.Format("第 {0} 行",selectedRow.Index))</b>@if(selectedRow.Role==TemplateRoles.Loop){<span class="pill ok">@T["按条目重复"]</span>}else{<select aria-label="@T["行角色"]" value="@selectedRow.Role" disabled="@(busy||assistantBusy||historical)" @onchange="SetSelectedRole">@foreach(var role in new[]{TemplateRoles.Header,TemplateRoles.Group,TemplateRoles.Subtotal,TemplateRoles.Sample}){<option value="@role">@T[TemplateRoles.Label(role)]</option>}</select>}</div>
+       @if(mapping.Loops.TryGetValue(selectedRow.Group,out var loop))
+       {
+        <label>@T["填入哪些明细"]<select aria-label='@T["填入哪些明细"]' value="@loop.Source" disabled="@MappingLocked" @onchange='e=>SourceLoop(selectedRow.Group,e.Value?.ToString()??"all")'><option value="all">@T["全部明细"]</option><option value="goods">@T["实物明细"]</option><option value="service">@T["服务明细"]</option><option value="group">@T["自定义分组"]</option></select></label>
+        @if(loop.Source=="group"){<label>@T["对应明细分组"]<input maxlength="80" value="@loop.GroupName" disabled="@MappingLocked" @onchange='e=>NameLoop(selectedRow.Group,e.Value?.ToString()??"")'/></label>}
+        <div class="actions"><button class="button" disabled="@MappingLocked" @onclick="()=>RemoveLoop(selectedRow.Group)">@T["取消重复"]</button></div>
+       }
+       else
+       {
+        <div class="actions">
+         @if(!structure.UnrepeatableRows.Contains(selectedRow.Group)){<button class="button" disabled="@(MappingLocked||mapping.Loops.Count>=20)" @onclick="()=>Repeat(selectedRow)">@T["设为明细区域"]</button>}
+         <button class="button" disabled="@(busy||assistantBusy||historical)" @onclick='()=>Apply(selectedRow,"keep")'>@T["整行保留"]</button>
+         <button class="button" disabled="@(busy||assistantBusy||historical)" @onclick='()=>Apply(selectedRow,"clear")'>@T["整行清除"]</button>
+        </div>
+       }
+      </div>
+     }
+     <div class="inspector-nav"><button class="button" disabled="@(PendingQueue.Count==0)" @onclick="()=>MovePending(-1)">@T["上一处"]</button><button class="button primary" disabled="@(PendingQueue.Count==0)" @onclick="()=>MovePending(1)">@T.Format("下一处待判断（{0}）",PendingQueue.Count)</button></div>
+     <small class="muted">@T["只跳转有文字的待判断位置；表格可整行保留或清除。"]</small>
+    </div>
+   }
+   }
+   <div class="assistant-panel" hidden="@(sideTab!="assistant")">
+    @if(template.ErrorCode.Length>0){<p role="alert" class="error">@T[TemplateStatus.Error(template.ErrorCode)]</p>}
+ @if(confirmAnalysis&&!historical){<section class="panel analysis-confirmation"><div class="panel-body"><h2>@T["确认分析原件"]</h2><p>@T["分析会将本修订的文本、结构和字段字典发送至当前模型，可能收费。重分析会替换字段建议，需重新校对；原件和已保存记录保留。"]</p><div class="actions"><button class="button primary" disabled="@busy" @onclick="Analyze">@T["确认发送并分析"]</button><button class="button" disabled="@busy" @onclick="()=>confirmAnalysis=false">@T["取消"]</button></div></div></section>}
+    <TemplateAssistant Mapping="mapping!" Kind="@template.Kind" Version="template.Version" RevisionId="template.RevisionId" TemplateId="template.Id" Structure="structure!" SelectedKey="@selectedKey" Disabled="@(busy||historical||confirmAnalysis||template.State=="analyzing")" DraftDirty="Dirty" SaveDraft="()=>Save(false)" Applied="ApplyPatch" Saved="Refresh" BusyChanged="value=>assistantBusy=value" Reanalyze="()=>confirmAnalysis=true"/>
+   </div>
+  </aside>
+ </div>
+
+ @if(!historical&&(assistantBusy||Dirty)){<div class="panel-body actions">@if(assistantBusy){<span class="muted">@T["小易正在处理本轮，停止或完成后才能保存校对。"]</span>}else if(Dirty){<span class="muted">@T["有未保存修改，请保存后再分析或切换修订。"]</span>}</div>}</div></section>
+ <TemplateTrialsPanel Template="template" Historical="historical" Disabled="@(busy||assistantBusy||Dirty)" DisabledReason="@(busy?"正在处理，请稍候……":assistantBusy?"请等待小易完成或停止本轮处理后再清理。":Dirty?"请先保存校对修改。":null)" Changed="Load"/>
+}
+@code{
+ [Parameter]public Guid Id{get;set;}[SupplyParameterFromQuery(Name="revision")]public Guid? RevisionId{get;set;}
+ IReadOnlyList<InternalTab> sideTabs=[new("inspect","手动校对"),new("assistant","小易协助")];
+ PrintTemplate? template;TemplateStructure? structure;TemplateMapping? mapping;IReadOnlyList<PrintTemplate> revisions=[];IReadOnlyList<TemplateRow> rows=[];int stamp;bool busy,assistantBusy,historical,confirmAnalysis,disposed,showSourceInfo;string module="quotations",saved="",sideTab="inspect",previewTab="filled";string? error,success,selectedKey;CancellationTokenSource? cancellation;
+ // Older saved structures still contain this obsolete instruction; output already strips document properties.
+ IEnumerable<string> AnalysisNotes=>structure?.Notes.Where(n=>n!="原件包含文档属性；生成试打文件时还需清理样张元数据。").Distinct()??[];
+ string Fingerprint()=>System.Text.Json.JsonSerializer.Serialize(mapping);bool Dirty=>mapping is not null&&Fingerprint()!=saved;
+ TemplateBinding Binding(string key)=>mapping!.Bindings.Single(b=>b.Key==key);
+ TemplateNode? SelectedNode=>selectedKey is null||structure is null?null:structure.Nodes.FirstOrDefault(n=>n.Key==selectedKey);
+ TemplateBinding? SelectedBinding=>selectedKey is null||mapping is null?null:mapping.Bindings.FirstOrDefault(b=>b.Key==selectedKey);
+ TemplateRow? RowOf(TemplateNode node)=>node.Group.Length==0?null:rows.FirstOrDefault(r=>r.Group==node.Group);
+ TemplateTrialData? previewSample;
+ string PreviewText(TemplateNode node)=>previewSample?.PreviewValue(node.Text,Binding(node.Key),T["（待判断）"],mapping!.Loops.GetValueOrDefault(node.Group))??"";
+ string SourceText(TemplateNode node)
+ {
+  if(previewTab=="filled"&&Binding(node.Key).Field=="$clear")return T["清除样张内容"];
+  var value=previewTab=="filled"?PreviewText(node):node.Text;
+  return string.IsNullOrWhiteSpace(value)?T["（空位）"]:value;
+ }
+ IReadOnlyList<TemplateNode> PendingQueue=>structure is null||mapping is null?[]:mapping.Pending(structure);
+ int Pending=>PendingQueue.Count;
+ int Judged=>mapping!.Bindings.Count(b=>b.Field!="$review"&&b.Field!="$clear");
+ int StrayItemRows=>mapping is null?0:rows.Count(r=>!mapping.IsRepeat(r.Group)&&r.Cells.Any(c=>Binding(c.Key).Field.StartsWith("item.",StringComparison.Ordinal)));
+ IReadOnlyList<TemplateField> MissingFields=>TemplateFields.MissingRequired(template!.Kind,mapping!.Bindings.Select(b=>b.Field));
+ void ApplyInclusiveQuote(){QuotationPrint.ApplyInclusiveFormat(structure!,mapping!);BuildRows();stamp++;success="已调整含税单价和合计标签。请核对标题、固定文字及预览，保存后试打并发布。";}
+ void BuildRows(){rows=TemplateRows.Of(structure!,mapping!);previewSample=TemplateTrialData.Samples(template!.Kind,mapping)[0];}
+ bool MappingLocked=>busy||assistantBusy||historical||template?.State=="analyzing";
+ void EditLoops()=>mapping!.NormalizeLoops();
+ void SourceLoop(string row,string source){EditLoops();mapping!.RepeatRegions[row]=new(source);BuildRows();stamp++;}
+ void NameLoop(string row,string name){EditLoops();mapping!.RepeatRegions[row]=new("group",name.Trim());BuildRows();stamp++;}
+ void RemoveLoop(string row){EditLoops();mapping!.RepeatRegions.Remove(row);BuildRows();stamp++;}
+ void Repeat(TemplateRow row){EditLoops();mapping!.RepeatRegions.TryAdd(row.Group,new(mapping.Loops.Count==0?"all":"service"));BuildRows();stamp++;}
+ void SetRole(TemplateRow row,ChangeEventArgs e){var role=e.Value?.ToString()??"";if(role.Length>0)mapping!.RowRoles[row.Group]=role;BuildRows();stamp++;}
+ void SetField(TemplateNode node,ChangeEventArgs e){var b=Binding(node.Key);b.Field=e.Value?.ToString()??"$review";if(b.Field!="$text")b.Text="";else{b.Prefix="";b.Suffix="";}stamp++;}
+ void Select(string key){selectedKey=key;sideTab="inspect";}
+ void SetSelectedField(ChangeEventArgs e){if(SelectedNode is {} node)SetField(node,e);}
+ void SetSelectedRole(ChangeEventArgs e){if(SelectedNode is {} node&&RowOf(node) is {} row)SetRole(row,e);}
+ void BindingChanged(){stamp++;}
+ void ClearStrayRows()
+ {
+  if(mapping is null)return;
+  foreach(var row in rows.Where(r=>!mapping.IsRepeat(r.Group)&&r.Cells.Any(c=>Binding(c.Key).Field.StartsWith("item.",StringComparison.Ordinal))).ToList())Apply(row,"clear");
+ }
+ async Task MovePending(int step)
+ {
+  if(structure is null||mapping is null)return;var nodes=structure.Nodes.ToList();var pending=PendingQueue;if(pending.Count==0)return;
+  var index=selectedKey is null?-1:nodes.FindIndex(n=>n.Key==selectedKey);
+  var next=step>0?(pending.FirstOrDefault(n=>nodes.IndexOf(n)>index)??pending[0]).Key:(pending.LastOrDefault(n=>nodes.IndexOf(n)<index)??pending[^1]).Key;
+  selectedKey=next;StateHasChanged();await Task.Delay(30);
+  try{await JS.InvokeVoidAsync("monoWireframe.reveal",selectedKey);}catch(JSException){}
+ }
+ void ApplyPatch(TemplatePatch patch)
+ {
+  if(mapping is null||structure is null||template is null)return;
+  if(patch.RevisionId!=template.RevisionId||patch.Version!=template.Version)throw new RuleViolation("模板版本已变化，请让小易基于当前版本重新提供建议。");
+  mapping=TemplatePatchRules.Apply(patch,structure,template.Kind,mapping);
+  BuildRows();stamp++;StateHasChanged();success=T["小易补丁已应用到草稿，请检查后保存。"];
+ }
+ void Apply(TemplateRow row,string kind){foreach(var node in row.Cells){var b=Binding(node.Key);var numeric=node.Text.Any(char.IsDigit);b.Text="";if(kind=="clear"){b.Field="$clear";}else if(kind=="subtotal"){b.Field=numeric?"$clear":"$keep";}else{b.Field="$keep";}}stamp++;}
+ protected override async Task OnParametersSetAsync(){module=Navigation.ToBaseRelativePath(Navigation.Uri).StartsWith("contracts")?"contracts":Navigation.ToBaseRelativePath(Navigation.Uri).StartsWith("shipments")?"shipments":"quotations";await Load();}
+ async Task Load(){try{var current=await Service.GetAsync(Id);if(current.Kind!=(module=="contracts"?"contract":module=="shipments"?"shipment":"quotation"))throw new RuleViolation("模板类型与入口不一致。");if(template is null||template.Id!=Id||template.RevisionId!=(RevisionId??current.RevisionId))previewTab="filled";historical=RevisionId.HasValue&&RevisionId!=current.RevisionId;template=historical?await Service.GetAsync(Id,RevisionId):current;revisions=await Service.RevisionsAsync(Id);structure=System.Text.Json.JsonSerializer.Deserialize<TemplateStructure>(template.StructureJson)!;if(!structure.HasLayout){try{structure=await Service.InspectAsync(template.RevisionId);}catch(RuleViolation){}}mapping=template.MappingJson.Length==0?TemplateMapping.Empty(structure):System.Text.Json.JsonSerializer.Deserialize<TemplateMapping>(template.MappingJson)!;BuildRows();if(selectedKey is not null&&structure.Nodes.All(n=>n.Key!=selectedKey))selectedKey=null;saved=Fingerprint();stamp++;}catch(RuleViolation ex){template=null;mapping=null;error=ex.Message;}}
+ async Task Refresh(){if(Dirty){error="请先保存校对修改。";return;}error=success=null;try{await Service.RecoverAsync(Id);await Load();}catch(RuleViolation ex){error=ex.Message;}}
+ void ChangeRevision(ChangeEventArgs e){if(Dirty){error="请先保存校对修改，再切换修订。";return;}if(Guid.TryParse(e.Value?.ToString(),out var revision))Navigation.NavigateTo($"/{module}/templates/{Id}?revision={revision}");}
+ async Task Uploaded(Guid id){var previous=template?.RevisionId;confirmAnalysis=false;if(RevisionId.HasValue)Navigation.NavigateTo($"/{module}/templates/{id}");else await Load();success=previous==template?.RevisionId?"文件未变化，已保留当前校对结果。":"原件新修订已保存，请重新整理字段。";}
+ async Task<bool> Save(bool complete){if(busy||assistantBusy||template is null||mapping is null||historical)return false;busy=true;error=success=null;try{await Service.SaveMappingAsync(Id,template.Version,mapping,complete);await Load();if(template is null||mapping is null)return false;success=complete?"字段校对已完成，待试打验证后才能发布。":"校对草稿已保存";return true;}catch(RuleViolation ex){error=ex.Message;return false;}finally{busy=false;}}
+ async Task Analyze(){if(busy||assistantBusy||template is null||Dirty)return;busy=true;error=success=null;confirmAnalysis=false;cancellation=new();var version=template.Version;template.State="analyzing";template.ErrorCode="";try{var applied=await Service.AnalyzeAsync(Id,version,cancellation.Token);if(!disposed){await Load();if(!applied)error="原件或任务已变化，旧结果未覆盖当前修订，请刷新核对。";else if(template?.State=="needs_review")success="小易已整理字段，请查看预览并处理待判断内容。";}}catch(RuleViolation ex){if(!disposed){await Load();error=ex.Message;}}finally{cancellation.Dispose();cancellation=null;busy=false;}}
+ public override void Dispose(){base.Dispose();disposed=true;cancellation?.Cancel();}
+}

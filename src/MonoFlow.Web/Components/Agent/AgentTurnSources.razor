@@ -1,0 +1,35 @@
+@{var initial=LoadDetails is null?new AgentSourceList(Events):AgentSourceList.Empty;}
+@if(Events.Any(e=>e.HasDeferredSources)||initial.SourceCount+initial.CandidateCount>0)
+{
+ <AgentEventPanel Part="AgentEventPart.Sources" Load="LoadDetails" Revision="@Revision" Context="panel">
+ @{var sources=panel.Details is {} result?new AgentSourceList(result.Events):initial;var unavailable=panel.Details?.UnavailableSources??UnavailableSources;}
+ <details class="turn-sources @(Embedded?"embedded":"")" open="@(panel.Expanded||!Embedded&&sources.SourceCount+sources.CandidateCount<=4)" aria-label='@T["本轮参考来源"]'>
+  <summary @onclick="panel.Toggle" @onclick:preventDefault="panel.Deferred"><strong>@T["本轮参考来源"]</strong>@if(sources.SourceCount>0){<span>@T.Format(sources.SourceCount==1?"{0} 个来源":"{0} 个参考来源",sources.SourceCount)</span>}@if(sources.CandidateCount>0){<span>@T.Format("{0} 个搜索候选",sources.CandidateCount)</span>}</summary>
+  @if(panel.ShowBody){<small>@T["保留查询时版本；打开来源核对原文或当前状态。"]</small>
+  @foreach(var group in sources.Web.GroupBy(w=>AgentSourceList.WebRank(w.Kind)).OrderByDescending(g=>g.Key)){
+   <details class="web-source-group" open="@(group.Key>0)">
+    <summary>@T[group.Key switch{2=>"回复引用",1=>"网页读取记录",_=>"搜索候选"}] <span>@group.Count()</span></summary>
+    @if(group.Key==1){<small>@T["读取记录仅表示调用记录，页面内容仍需核对。"]</small>}
+    <div class="web-source-list">@foreach(var w in group){<div class="web-source"><a href="@w.Url" target="_blank" rel="noopener noreferrer">@(w.Title.Length>0?w.Title:w.Url) ↗</a>@if(w.Description.Length>0){<p>@w.Description</p>}</div>}</div>
+   </details>
+  }
+  <div class="source-links">
+   @foreach(var f in sources.Files){@if(unavailable.Contains("file/"+f.Id)){<span class="muted">@f.Filename · @T["来源已失效"]</span>}else{<FileDownload Url="@($"files/conversation/{f.Id}")" Label="@(f.Filename+" · "+string.Join("、",f.Locations))" CssClass="text-link"/>}@if(f.TotalPages.HasValue){<small>@T.Format("已读 {0}/{1} 页",f.ReadPages,f.TotalPages)@if(f.IsComplete==false){<span> · @T["尚未完整读取"]</span>}@if(f.ReviewPages.Count>0){<span> · @T.Format("需核对第 {0} 页",string.Join("、",f.ReviewPages))</span>}</small>}}
+   @foreach(var k in sources.Knowledge){@if(unavailable.Contains("knowledge/"+k.ChunkId)){<span class="muted">@k.Title · @($"V{k.Revision}") · @k.Location · @T["来源已失效"]</span>}else{<a href="knowledge/citations/@k.ChunkId">@k.Title · @($"V{k.Revision}") · @k.Location ↗</a>}}
+   @foreach(var customer in sources.Customers){<a href="customers/@customer.Id">@customer.Code · @customer.Name @if(customer.Version>0){<span> · @($"V{customer.Version}")</span>} ↗</a>}
+   @foreach(var document in sources.KnowledgeDocuments){@if(unavailable.Contains("knowledge-document/"+document.Id)){<span class="muted">@document.Title · @($"V{document.Version}") · @T["来源已失效"]</span>}else{<a href="knowledge/@document.Id">@document.Title · @($"V{document.Version}") ↗</a>}}
+   @foreach(var p in sources.Products){<a href="products/@p.Id">@p.Name · @p.Code · @($"V{p.Version}") ↗</a>}
+   @foreach(var d in sources.Documents){<a href="@(Route(d.Kind)+"/"+d.Id)">@T[Label(d.Kind)] · @d.Number ↗</a>}
+  </div>}else if(panel.Expanded){@panel.Feedback}
+ </details>
+ </AgentEventPanel>
+}
+@code{
+ [Parameter]public Func<AgentEventPart,Task<AgentEventDetails>>? LoadDetails{get;set;}
+ [Parameter]public string Revision{get;set;}="";
+ [Parameter]public IReadOnlySet<string> UnavailableSources{get;set;}=new HashSet<string>();
+ [Parameter]public bool Embedded{get;set;}
+ [Parameter]public IReadOnlyList<AgentProgressEvent> Events{get;set;}=[];
+ static string Route(string kind)=>kind switch{"quotation"=>"quotations","order"=>"orders","contract"=>"contracts","shipment"=>"shipments",_=>throw new InvalidOperationException()};
+ static string Label(string kind)=>kind switch{"quotation"=>"报价","order"=>"订单","contract"=>"合同",_=>"发货"};
+}

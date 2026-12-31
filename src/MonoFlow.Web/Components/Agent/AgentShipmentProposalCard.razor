@@ -1,0 +1,23 @@
+@using System.Text.Json
+@if(Data is AgentShipmentPreview d){
+<section class="panel proposal-card agent-proposal-card shipment-proposal doc-card @DocumentTypeUi.Css("shipment")"><div class="panel-head"><h2><DocumentTypeBadge Kind="shipment"/> @T["新增发货单"]</h2><span class="tag">@T[State]</span></div><div class="panel-body">
+<p><strong>@T.Format("将新建 1 张发货单，包含 {0} 行本批明细。",(d.Lines??[]).Count)</strong></p><p class="muted">@T["确认保存时生成编号，状态为待发货；可打印随货，实际发出后再确认发货。"]</p>
+@if(d.OverageReason is not null){<p><strong>@T["超发说明"]</strong> @d.OverageReason</p>}
+@if(!string.IsNullOrWhiteSpace(d.Title)){<p><strong>@T["业务标题"]：</strong>@d.Title</p>}
+<div class="proposal-facts"><div><small>@T[ShipmentPurposes.SourceLabel(d.SourceKind)]</small>@if((d.Lines??[]).Any(l=>l.SourceOrderNumber is not null)){<span>@d.OrderNumber</span>}else if(d.OrderId is not null){<a href="@($"orders/{d.OrderId}")">@d.OrderNumber</a>}else if(d.LoanId is not null){<a href="@($"loans/{d.LoanId}")">@d.LoanNumber</a>}</div><div><small>@T["用途"]</small><strong>@T[ShipmentPurposes.Label(d.Purpose)]</strong></div><div><small>@T["客户"]</small><strong>@d.CustomerName</strong></div><AgentProposalExecutor Proposal="Proposal" Name="@d.ExecutorName" Label="本次确认人"/><div><small>@T["单据日期"]</small><span>@d.Date.ToString("yyyy-MM-dd")</span></div><div><small>@T["计划发货日期"]</small><span><DocumentValue Value='@(d.PlannedDate?.ToString("yyyy-MM-dd"))'/></span></div><div><small>@T["收货人 / 电话"]</small><span><DocumentValue Value="@d.Recipient"/> · <DocumentValue Value="@d.Phone"/></span></div><div class="wide"><small>@T["收货地址"]</small><span><DocumentValue Value="@d.Address"/></span></div><div class="wide"><small>@T["收货资料调整原因"]</small><span><DocumentValue Value="@d.AddressReason"/></span></div><div><small>@T["承运商"]</small><span><DocumentValue Value="@d.Carrier"/></span></div><div><small>@T["物流单号"]</small><span><DocumentValue Value="@d.TrackingNo"/></span></div></div>
+</div><div class="table-wrap"><table><thead><tr><th>@T["产品 / SKU"]</th>@if(d.OrderId is not null){<th>@T["订购数量"]</th><th>@T["有效已发"]</th><th>@T["当前剩余"]</th>}<th>@T["本次数量"]</th><th>@T["序列号"]</th><th>@T["交期"]</th></tr></thead><tbody>@foreach(var l in (d.Lines??[])){<tr><td class="text-cell">@if(l.SourceOrderNumber is not null){<small>@l.SourceOrderNumber</small>}@l.Position · <SpecificationSummary ProductName="@l.ProductName" ProductCode="@l.ProductCode" GroupName="@l.GroupName" Json="@l.SpecificationJson"/></td>@if(d.OrderId is not null){<td class="nowrap">@l.Ordered.ToString("0") @l.Unit</td><td class="nowrap">@l.Shipped.ToString("0") @l.Unit</td><td class="nowrap">@l.Remaining.ToString("0") @l.Unit</td>}<td class="nowrap"><strong>@l.Quantity.ToString("0") @l.Unit</strong>@if(d.OrderId.HasValue&&l.Quantity>l.Remaining){<small>@T[l.OrderItemId.HasValue?"超发":"随货附加行"] @((l.Quantity-l.Remaining).ToString("0")) @l.Unit</small>}</td><td class="text-cell">@string.Join("、",l.Serials)</td><td class="nowrap"><DocumentValue Value='@(l.DeliveryDate?.ToString("yyyy-MM-dd"))'/></td></tr>}</tbody></table></div><div class="panel-body">
+<p class="muted">@T["按本批明细核对数量，不同单位不合计；保存发货单不改变已发量和剩余量。"]</p>
+<p>@T[d.RequiresSignedContract&&!d.ContractSigned?"当前要求签署合同后才能实际发货；可以先保存发货单。":d.RequiresSignedContract?"当前合同签署条件已满足；实际发货时仍须重新校验。":"当前策略不要求合同签署；实际发货时仍须校验最新数量与权限。"]</p>
+<details><summary>@T["随单保存的型号参数（随单快照）"]</summary>@foreach(var line in (d.Lines??[])){<p><strong>@line.Position · @line.ProductName</strong></p>@foreach(var parameter in AgentProposalCard.Parameters(line.ParameterSnapshot,T.Display.Numbers)){<p>@T[parameter]</p>}}</details>
+@if(ShowControls&&AgentProposalPresentation.CanReview(Proposal)){
+<p class="muted">@T.Format("有效期至 {0}；来源、剩余量或收货资料变化后须重新生成。",Proposal.ExpiresAt.ToLocalTime().ToString("HH:mm"))</p>
+<AgentReviewControls ApprovalReady="Proposal.ApprovalReady" ReviewKey="@(Proposal.Id+"/"+Proposal.Hash)" Busy="Busy" ReviewText='@T["我已核对来源、本次数量、收货资料及保存后待发货的结果"]' ConfirmText='@T["确认保存发货单"]' Confirmed="Confirmed" Cancelled="Cancelled"/>
+}else if(ShowControls&&Proposal.State=="confirmed"){<p role="status">@T.Format("已保存：{0} · 待发货",Proposal.ResultNumber)</p><a class="button" href="@($"shipments/{Proposal.ResultId}")">@T["查看发货单 →"]</a>}
+else if(ShowControls){<p class="muted">@T["本提案未写入业务单据；如需继续，请重新描述需求。"]</p>}
+</div></section>}
+@code{
+ [Parameter,EditorRequired]public AgentProposal Proposal{get;set;}=null!;[Parameter]public bool Busy{get;set;}[Parameter]public bool ShowControls{get;set;}=true;[Parameter]public EventCallback Confirmed{get;set;}[Parameter]public EventCallback Cancelled{get;set;}
+
+ AgentShipmentPreview? Data=>JsonSerializer.Deserialize<AgentShipmentPreview>(Proposal.PreviewJson);
+ string State=>AgentProposalPresentation.State(Proposal,"已保存");
+}

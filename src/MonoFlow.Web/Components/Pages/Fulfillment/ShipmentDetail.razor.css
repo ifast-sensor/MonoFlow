@@ -1,0 +1,9 @@
+.serial-block { display: grid; gap: 10px; }
+.serial-line { display: grid; grid-template-columns: minmax(180px, 1fr) minmax(0, 2fr); gap: 12px; border-bottom: 1px solid var(--ui-line, #edf1f3); padding-bottom: 8px; }
+.serial-line strong { font-size: 13px; }
+.serial-line small { display: block; color: var(--ui-muted, #6b7280); font-size: 11px; margin-top: 2px; }
+.serial-inputs { display: flex; flex-wrap: wrap; gap: 6px; }
+.serial-inputs input { width: 150px; }
+.serial-read { margin: 0; padding-left: 18px; display: grid; gap: 4px; font-size: 13px; }
+.serial-read strong { margin-right: 6px; }
+@media (max-width: 720px) { .serial-line { grid-template-columns: 1fr; } }

@@ -1,0 +1,8 @@
+.contact-summary{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px 16px;font-size:13px;line-height:1.7;min-width:0}
+.contact-label{color:var(--muted);flex-shrink:0}
+.contact-empty{color:var(--muted)}
+.contact-name{font-weight:600;overflow-wrap:anywhere;min-width:0}
+.contact-channel{display:inline-flex;align-items:baseline;gap:7px;min-width:0;max-width:100%;overflow-wrap:anywhere}
+.channel-label{color:var(--muted);font-size:12px;flex-shrink:0}
+.contact-channel ::deep .document-value{min-width:0;overflow-wrap:anywhere}
+@media(max-width:600px){.contact-summary{gap:6px 12px}.contact-channel{flex-wrap:wrap}}

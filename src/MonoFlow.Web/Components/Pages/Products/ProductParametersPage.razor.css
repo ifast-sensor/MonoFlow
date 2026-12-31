@@ -1,0 +1,6 @@
+.parameter-fields { align-items: end; }
+.parameter-field { min-width: 0; margin-bottom: 0; }
+.parameter-label { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; min-height: 20px; line-height: 20px; }
+.parameter-label small { font-size: 11px; font-weight: 400; }
+.parameter-field input, .parameter-field select { width: 100%; height: 40px; box-sizing: border-box; }
+.parameter-actions { display: flex; margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--ui-line,#e7edf0); }

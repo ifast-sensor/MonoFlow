@@ -1,0 +1,43 @@
+@page "/system/numbers"
+@attribute [Authorize]
+@inject DocumentNumberService Service
+@inject Microsoft.JSInterop.IJSRuntime JS
+<WorkspacePageTitle/>
+<div class="heading"><h1>@T["业务设置"]</h1>@if(ready){<button type="button" class="button primary" disabled="@busy" @onclick="New">@T["新建规则"]</button>}</div>
+<InternalTabs Busy="busy">
+<Feedback Error="@(!editing?error:null)" Success="@success" Busy="@(busy&&!editing)"/>
+@if(ready){
+<p class="muted">@T["当年首次开单自动沿用最近已有年度的前缀和位数，流水号从 1 开始；已配置的规则优先，封存年度不会自动开放。"]</p>
+@foreach(var year in rules.Select(r=>r.Year).Append(BusinessDate.Today.Year).Distinct().OrderByDescending(y=>y==BusinessDate.Today.Year).ThenByDescending(y=>y)){
+var entries=rules.Where(r=>r.Year==year).OrderBy(r=>Array.IndexOf(DocumentNumbers.Kinds.ToArray(),r.Kind)).ToArray();
+<details class="panel settings-fold number-year" open="@expandedYears.Contains(year)" @key="year">
+<summary class="panel-head"><span>@T.Format("{0} 年",year) @if(year==BusinessDate.Today.Year){<span class="tag green">@T["本年度"]</span>}</span><small>@T.Format("{0} 项规则 · {1} 项开放",entries.Length,entries.Count(r=>r.Open))</small></summary>
+<div class="panel-body">
+@if(entries.Length==0){<p class="muted">@T["本年度尚未开单，无需提前建规则；首次开单时自动创建，也可手动配置。"]</p>}
+else{<div class="table-wrap"><table><thead><tr><th>@T["单据类型"]</th><th>@T["前缀"]</th><th>@T["流水号位数"]</th><th>@T["下一个编号"]</th><th>@T["状态"]</th><th></th></tr></thead>
+<tbody>@foreach(var r in entries){<tr @key="r.Kind"><td class="nowrap">@T[DocumentNumbers.Label(r.Kind)] <small class="muted">@r.Kind</small></td><td class="mono">@r.Prefix</td><td>@r.Width</td><td class="mono nowrap">@r.Preview</td><td><span class="tag @(r.Open?"green":"")">@T[r.Open?"开放":"封存"]</span></td><td><div class="actions"><button class="button" disabled="@(busy||r.LastValue>0)" @onclick="()=>Edit(r)">@T["配置"]</button><button class="button" disabled="@busy" @onclick="()=>SetYear(r)">@T[r.Open?"封存年度":"开放年度"]</button></div></td></tr>}</tbody></table></div>}
+</div></details>
+}
+<p class="muted">@T["已发号年度锁定格式。预览不占号；封存后禁止该年度新增单据，历史单号保持原样。"]</p>
+@if(editing){<EditDrawer Title="单据编号" Busy="busy" HasUnsavedChanges="()=>Fingerprint()!=baseline" Closed="()=>editing=false" FormId="number-editor" SaveLabel="保存规则" SaveDisabled="ExistingRule"><ChildContent><Feedback Error="@error"/><form id="number-editor" @onsubmit="Save" @onsubmit:preventDefault><fieldset disabled="@busy"><div class="form-grid">
+<label>@T["单据类型"]<select @bind="draft.Kind" @bind:after="ApplyDefaults" disabled="@(draft.Revision>0)">@foreach(var kind in DocumentNumbers.Kinds){<option value="@kind">@T[DocumentNumbers.Label(kind)]（@kind）</option>}</select></label>
+<label>@T["年度"]<input type="number" min="2000" max="9999" @bind="draft.Year" @bind:after="ApplyDefaults" disabled="@(draft.Revision>0)"/></label>
+<label>@T["前缀"]<input maxlength="12" @bind="draft.Prefix" @bind:event="oninput"/></label>
+<label>@T["流水号位数"]<input type="number" min="1" max="12" @bind="draft.Width"/></label>
+</div>@if(ExistingRule){<p class="muted">@T["该类型在所选年度已有规则，请在年度列表中配置。"]</p>}<p class="muted">@T["前缀为 2～12 位英文字母；流水号位数为最小补零位数，超出后继续递增。"]</p><p class="muted">@T["可提前配置未来年度规则，但单据日期不能晚于今天；补录未配置的往年单据，需先配置并开放对应年度。"]</p></fieldset></form></ChildContent></EditDrawer>}
+}
+</InternalTabs>
+@code{
+ bool ready,busy,editing;string baseline="";string? error,success;
+ DocumentNumberRule draft=new();IReadOnlyList<DocumentNumberRule> rules=[];
+ readonly HashSet<int> expandedYears=[BusinessDate.Today.Year];
+ bool ExistingRule=>draft.Revision==0&&rules.Any(r=>r.Kind==draft.Kind&&r.Year==draft.Year);
+ string Fingerprint()=>System.Text.Json.JsonSerializer.Serialize(draft);
+ protected override Task OnInitializedAsync()=>Load();
+ async Task Load(){try{rules=await Service.GetAsync();ready=true;}catch(RuleViolation ex){error=ex.Message;}}
+ void New(){var year=BusinessDate.Today.Year;while(year<9999&&DocumentNumbers.Kinds.All(k=>rules.Any(r=>r.Year==year&&r.Kind==k)))year++;draft=new(){Year=year,Kind=DocumentNumbers.Kinds.FirstOrDefault(k=>!rules.Any(r=>r.Year==year&&r.Kind==k))??"QT"};ApplyDefaults();editing=true;error=null;baseline=Fingerprint();}
+ void ApplyDefaults(){if(draft.Revision>0)return;var previous=rules.Where(r=>r.Kind==draft.Kind&&r.Year<draft.Year).OrderByDescending(r=>r.Year).FirstOrDefault();draft.Prefix=previous?.Prefix??draft.Kind;draft.Width=previous?.Width??6;}
+ void Edit(DocumentNumberRule r){draft=new(){Kind=r.Kind,Year=r.Year,Prefix=r.Prefix,Width=r.Width,Revision=r.Revision};editing=true;error=null;baseline=Fingerprint();}
+ async Task Save(){busy=true;error=null;success=null;try{await Service.SaveAsync(draft,Guid.NewGuid());expandedYears.Add(draft.Year);draft=new();editing=false;await Load();success="编号规则已保存";}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}}
+ async Task SetYear(DocumentNumberRule r){if(!await JS.InvokeAsync<bool>("confirm",T[r.Open?"封存后该年度不能再发号。确定封存？":"确定开放此编号年度？"]))return;busy=true;error=null;try{await Service.SetYearAsync(new(r.Kind,r.Year,r.Revision,Guid.NewGuid(),!r.Open));await Load();}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}}
+}

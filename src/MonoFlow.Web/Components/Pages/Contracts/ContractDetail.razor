@@ -1,0 +1,216 @@
+@page "/contracts/new"
+@page "/contracts/{Id:guid}"
+@attribute [Authorize]
+@inject ContractService Contracts
+@inject DocumentActionService BusinessActions
+@inject DocumentPrintService Printing
+@inject SigningPartyService Parties
+@inject AttachmentService Attachments
+@inject SalesService Sales
+@inject WorkspaceService Workspace
+@inject NavigationManager Navigation
+@inject OperationNotices Notices
+@inject WorkspaceDrafts Drafts
+@inject WorkspaceTabs Tabs
+@inject IJSRuntime JS
+<PageTitle>@T["合同 | 易单"]</PageTitle><DocumentHeader Kind="contract"><Title>@(contract?.Number??T["新建合同"]) @if(contract is not null){<span class="tag">R@(contract.Revision) · @T[SalesUi.State(contract.Status)]</span>}</Title><Metadata>@customer @if(ready && sourceOrder is {} source){<a class="document-source" href="@DocumentNavigation.Link($"orders/{source.Id}?section=content",Navigation.ToBaseRelativePath(Navigation.Uri))">@T["来源订单"]：@source.Number · @T[SalesUi.State(source.Status)] →</a>}else if(ready && Id is null && Rental){<span> · @T["独立租赁拟稿"]</span>} @if(contract?.Date is DateOnly headerDate){<span class="document-header-date">@headerDate.ToString("yyyy-MM-dd")</span>}</Metadata><Summary>@if(amount is decimal total){<strong>@T["合同约定总额"] ¥@SalesUi.Money(total)</strong>}</Summary><Tools>@if(contract is not null){
+@if(revisions.Count>1){<label>@T["查看版本"]<select aria-label='@T["合同版本"]' value="@contract.Revision" @onchange="ChangeRevision" disabled="@busy">@foreach(var r in revisions){<option value="@r.Revision">R@(r.Revision) · @T[SalesUi.State(r.Status)]</option>}</select></label>}else{<span>@T["查看版本"]：R@(contract.Revision)</span>}
+@if(historical){<span class="tag amber">@T["历史快照，只读"]</span>}
+
+}</Tools><Actions>
+@if(ready&&contract is not null&&actor is not null&&!historical&&DocumentCorrectionService.Supports("contract",contract.Status)&&ResourceAuthorization.For(contract).Can(actor,DocumentCorrectionService.Permission("contract"))){
+  <DocumentCorrectionEditor @key="contract.Id" Kind="contract" Id="contract.Id" Disabled="@(busy||uploadBusy||ContractNeedsSave)" Changed="CollaborationChanged"/>
+ }
+<div class="actions">@if(ready&&Id is null){<a class="button" href="@($"/contracts/new?draft={anotherDraft}&order={OrderId}&rental={Rental}"+OrderOrigin("&"))">@T["另建一张"]</a>}<a class="button" href="@(DocumentNavigation.LocalReturn(ReturnTo)??(ReturningToOrder?$"orders/{FromOrder}?section={ReturnSection}":"contracts"))">@T[DocumentNavigation.ReturnLabel(ReturnTo,ReturningToOrder?"返回订单":"返回列表")]</a></div></Actions></DocumentHeader><Feedback Error="@(pending.Length==0?error:null)" Success="@success" Busy="@(busy&&pending.Length==0)"/>
+@if(Id is null && OrderId is null && !Rental && SalesUi.CanStartSalesContract(actor)){<section class="panel"><div class="panel-body"><p>@T["可从已保存的订单草稿或已确认订单起草主合同。"]</p>@if(actor!.Has("order.write")){<a class="button primary" href="orders/new">@T["＋ 新建订单"]</a>} <a class="button" href="orders">@T["前往销售订单"]</a></div></section>}
+@if(ready){
+@if(contract?.DirectArchive!=true){
+<DocumentFlow HistoryRequested='()=>section="contract-activity"' State="DocumentProgressState.Contract(contract)" Target="@(contract is null?null:new DocumentFlowTarget("contract",contract.Id,contract.VersionId))" Version="@(contract?.Version??0)" Historical="historical" Disabled="@(busy||uploadBusy||ContractNeedsSave)" HandledActions="approve,sign,archive,revise,cancel" BusinessActionSelected="SelectFlowAction" Changed="CollaborationChanged" EditableChanged="value=>flowEditable=value"/>
+}
+<WorkspaceDraftNotice Restored="restored" Stale="@(draft.Version!=(contract?.Version??0))" Reload="ReloadDraft"/>
+
+@if(contract?.BodyTitleNeedsReview==true){<p class="notice" role="status">@T[ContractRules.BodyTitleReviewMessage] <button type="button" class="text-button" @onclick="OpenPrinting">@T["查看附件与打印"]</button></p>}
+@if(titleEditable&&!editable){<p class="muted">@T["签署前可微调业务标题，金额、条款与签约主体保持不变；已有打印文件不会自动更新。"]</p>}
+@if(contract?.Status=="cancelled"){<section class="panel"><div class="panel-body"><h2>@T["合同已取消"]</h2><p>@contract.CancelledAt?.ToLocalTime().ToString("yyyy-MM-dd HH:mm") · @T["原版本与附件保留"]</p>@if(contract.CancelReason is not null){<p>@contract.CancelReason</p>}</div></section>}
+@if(sourceOrder?.Status is "closed" or "cancelled"){<p class="muted">@T.Format("来源订单{0}，商业内容只读；已签合同可继续归档。",T[SalesUi.State(sourceOrder.Status)])</p>}
+@if(pending.Length>0){<DocumentActionDialog Title="@ActionTitle" Error="@error" Busy="@(busy||uploadBusy)" Closed="CloseAction">
+<Feedback Success="@actionSuccess"/><p>@T.Format("当前合同版本：R{0} · {1}",contract!.Revision,T[SalesUi.State(contract.Status)])</p>
+@if(pending=="approve"){
+ <p>@T["批准后，本版本合同内容冻结。请核对合同内容与付款约定。"]</p>
+ @if(contract?.BodyOutputId is Guid body&&Can("contract.print")&&actor?.Has("template.use")==true){<p><strong>@T["已选生成的合同正文"]</strong> · @if(bodyOutput is not null){<DocumentOutputLinks Id="bodyOutput.Id" Format="@bodyOutput.Format" HasOffice="bodyOutput.HasOffice" HasPdf="bodyOutput.HasPdf"/>}</p>
+ @if(bodyOutput is not null&&!bodyOutput.HasPdf){<div class="action-guidance" role="status"><strong>@T["已选正文没有 PDF 载体"]</strong><p>@T["批准前，请在“附件与打印”中勾选“同时生成 PDF 载体”，重新生成并选用正文。"]</p><div class="actions"><button class="button primary" @onclick="OpenPrinting">@T["去生成 PDF 载体"]</button></div></div>}
+ else if(bodyOutput is not null){<p class="muted">@T["批准后此 PDF 将固定为本版本正文，后续文件不会替换它。"]</p>}}
+ @if(BodyFiles.Count>0){<label>@T["批准的合同正文"]<select aria-label='@T["批准的合同正文"]' @bind="bodyFile"><option value="@Guid.Empty">@T[contract?.BodyOutputId is not null?"使用已选生成正文":"使用已保存的合同条款"]</option>@foreach(var f in BodyFiles){<option value="@f.Id">@f.Name</option>}</select><span class="field-help">@T["批准后固定所选正文及其 PDF 原件，后续文件不会替换。"]</span></label>}
+
+ @if(!ApprovalContentReady){<div class="action-guidance" role="status"><strong>@T["还需补充合同内容"]</strong><p>@T["填写并保存合同条款，上传合同正文，或在附件与打印中生成并选用正文后，即可批准。"]</p>
+ <div class="actions">@if(Can("contract.print")&&actor?.Has("template.use")==true){<button class="button primary" @onclick="OpenPrinting">@T["生成合同正文"]</button>}@if(editable){<button class="button" @onclick="EditTerms">@T["填写合同条款"]</button>}@if(Can("contract.attachment.upload")){<button class="button primary" @onclick='()=>uploadCategory="合同正文"'>@T["上传合同正文"]</button>}</div></div>}
+}
+@if(pending=="sign"){
+ <p>@T["登记双方已经完成的签署，并保留本版本的已签合同原件或扫描件。"]</p>
+ @if(SigningFiles.Count==0){<div class="action-guidance" role="status"><strong>@T["请先上传已签合同"]</strong><p>@T["将双方签字或盖章后的 PDF、照片等作为本版本的签署件上传，再确认登记。"]</p></div>}
+ <div class="form-grid"><label>@T["签署日期"]<DateInput aria-label='@T["签署日期"]' @bind-Value="signedDate" max="@BusinessDate.Today.ToString("yyyy-MM-dd")"/></label>
+ <label>@T["已签合同文件"]<select aria-label='@T["已签合同文件"]' @bind="signedFile"><option value="@Guid.Empty">@T["请选择本版本的签署件"]</option>@foreach(var f in SigningFiles){<option value="@f.Id">@f.Name</option>}</select><span class="field-help">@T["仅显示当前版本的签署件，登记后保留原件。"]</span></label></div>
+ @if(Can("contract.attachment.upload")){<button class="button" @onclick='()=>uploadCategory="签署件"'>@T["上传已签合同"]</button>}
+}
+@if(uploadCategory is not null&&contract is not null&&actor is not null){<DocumentAttachments @key="uploadCategory" Target='new("contract",contract.Id,contract.VersionId)' Actor="actor" Authorization='ResourceAuthorization.For(contract)' Version="contract.Version" Status="@contract.Status" UploadCategory="@uploadCategory" UploadOnly="true" BusyChanged="value=>uploadBusy=value" Disabled="busy" Changed="ActionAttachmentChanged"/>}
+@if(pending=="revise"){<p>@T["保留旧版本、签署事实与文件，新版从草稿开始。"]</p>}
+@if(pending=="archive"){
+ @if(contract?.Balance is { } b){
+  <p>@T[b.Status] · @T["已收"] @SalesUi.Money(b.Received) · @T["未收"] @SalesUi.Money(b.Outstanding)</p>
+ }
+ @if(contract?.Balance?.Outstanding==0){<label><input type="checkbox" @bind="settlementChecked"/>@T["我已核对合同款项全部结清"]</label>}
+ else{<p class="error">@T["请先在付款与回款中核实并结清款项。"]</p>}
+ <p>@T["将当前已签版本归档，签署记录与原件继续保留。"]</p>}
+@if(pending=="cancel"){<p>@T["仅可取消从未签署的合同；订单不受影响，原件和版本保留。"]</p><label>@T["取消原因"]<textarea aria-label='@T["合同取消原因"]' @bind="cancelReason" maxlength="1000"/></label>}
+<div class="actions"><button class="button" disabled="@(busy||uploadBusy)" @onclick="CloseAction">@T["取消"]</button><button class="button primary" disabled="@(busy||uploadBusy||pending=="archive"&&!settlementChecked||pending=="approve"&&(!ApprovalContentReady||!ApprovalBodyCarrierReady)||pending=="sign"&&signedFile==Guid.Empty)" @onclick="Act">@T.Format("确认{0}",T[ActionTitle])</button></div>
+</DocumentActionDialog>}
+
+<DocumentTabs Items="@(contract is not null&&actor is not null?DocumentSections.For(actor,ResourceAuthorization.For(contract)).Where(t=>(!contract.DirectArchive||!actor.IsCustomer||t.Path!="contract-payments")&&(!historical||t.Path!="contract-invoices")).ToArray():[])" @bind-Selected="section" Busy="busy"><ChildContent>
+<EditForm @onchange="StateHasChanged" Model="draft" OnSubmit="Save" FormName="contract"><fieldset disabled="@(!canSave||busy)"><DocumentTabPanel Name="contract-content">
+<section class="panel"><details class="panel-fold" open><summary class="panel-head"><h2>@T["合同资料"]</h2>@if(contract is not null){<span class="tag">@T[ContractKinds.Label(contract.BusinessKind)]</span>}<span class="fold-facts">@ContractFacts</span>@if(amount is not null){<strong>¥@SalesUi.Money(amount)</strong>}</summary><div class="panel-body"><div class="form-grid"><div class="wide"><ContactEditor CustomerId="@(contract?.CustomerId??(draft.IndependentRental?draft.CustomerId:snapshot.CustomerId))" @bind-Value="draft.Contact" Label="合同联系人" Editable="@(editable||contactEditable)"/>@if(contactEditable){<small class="muted">@T["仅更正商务联络资料，批准正文和历史文件保持不变。"]</small>}</div><label>@T["业务标题"]@if(titleEditable){<InputText aria-label='@T["合同标题"]' @bind-Value="draft.Title" maxlength="160"/>}else{<DocumentValue Value='@(draft.Title)'/>}</label><label>@T["对方合同号"]@if(editable){<InputText aria-label='@T["对方合同号"]' @bind-Value="draft.ExternalNumber" maxlength="100"/>}else{<DocumentValue Value='@(draft.ExternalNumber)'/>}</label><label>@T["单据日期"]@if(editable){<DateInput aria-label='@T["合同日期"]' @bind-Value="draft.Date" disabled="@(Id is not null)"/>}else{<DocumentValue Value='@(draft.Date.ToString("yyyy-MM-dd"))'/>}</label><label>@T["对方签署人"]@if(editable){<InputText aria-label='@T["对方签署人"]' @bind-Value="draft.CounterpartySigner" maxlength="80"/>}else{<DocumentValue Value='@(draft.CounterpartySigner)'/>}</label><label>@T["签署人职务"]@if(editable){<InputText aria-label='@T["签署人职务"]' @bind-Value="draft.CounterpartySignerTitle" maxlength="100"/>}else{<DocumentValue Value='@(draft.CounterpartySignerTitle)'/>}</label><label>@T["有效期开始"]@if(editable){<DateInput aria-label='@T["合同开始日期"]' @bind-Value="draft.EffectiveFrom"/>}else{<DocumentValue Value='@(draft.EffectiveFrom?.ToString("yyyy-MM-dd"))'/>}</label><label>@T["有效期结束"]@if(editable){<DateInput aria-label='@T["合同结束日期"]' @bind-Value="draft.EffectiveTo"/>}else{<DocumentValue Value='@(draft.EffectiveTo?.ToString("yyyy-MM-dd"))'/>}</label></div></div></details></section>
+@if(contract?.DirectArchive==true){<p class="notice">@T["历史合同：保存原件与合同信息，可按原件补录标的，不跟踪履约；不建立订单及发货关系，不登记批准或签署。"]</p>
+<section class="panel"><details class="panel-fold" open="@(snapshot.Lines.Count>0)"><summary class="panel-head"><h2>@T["合同标的"]</h2><span class="fold-facts">@T.Format("共 {0} 项",snapshot.Lines.Count)</span><small>@T["按原件补录，价格未知显示未记录"]</small></summary><div class="panel-body">@if(snapshot.Lines.Count==0){<p class="muted">@T["尚未按原件补录标的。可从「纠正录入」逐行补录产品、SKU 和数量；价格未知可留空。"]</p>}else{<SalesLines Document="snapshot" Amounts="@Can("contract.amount.read")" ShowTotals="false"/>}</div></details></section>}else if(draft.IndependentRental){
+<section class="panel"><div class="panel-head"><h2>@T["租赁客户与物件"]</h2><small>@T["设备清单不计售价；租金另填合同总额与付款约定"]</small></div>
+@if(editable){<div class="panel-body">@if(contract is null){<strong>@customer</strong><BusinessPicker Selected="PickRentalCustomer"/>}<BusinessPicker Products="true" Selected="AddRentalSku"/></div>
+<div class="table-wrap document-line-editor"><table><thead><tr><th>@T["产品 / SKU"]</th><th>@T["数量"]</th><th>@T["明细说明"]</th><th></th></tr></thead><tbody>
+@foreach(var line in draft.Lines??[]){<tr @key="line.Id"><td><strong>@rentalNames.GetValueOrDefault(line.Id)</strong><SalesLineSpecification Line="line" SavedJson="@(snapshot.Lines.SingleOrDefault(l=>l.Id==line.Id)?.SpecificationJson)"/></td><td><InputNumber aria-label='@T["租赁数量"]' @bind-Value="line.Quantity"/></td><td><InputTextArea rows="2" maxlength="2000" @bind-Value="line.Description"/></td><td><button type="button" class="text-button" @onclick="()=>draft.Lines!.Remove(line)">@T["移除"]</button></td></tr>}
+</tbody></table></div>}else{<SalesLines Document="snapshot" Amounts="false"/>}</section>
+<section class="panel"><div class="panel-body"><label>@T["合同约定租金总额（含税）"]<InputNumber TValue="decimal?" Value="draft.Amount" ValueChanged="RentalAmountChanged" ValueExpression="()=>draft.Amount" step="0.01" disabled="@(!editable)"/></label>@if(draft.Amount is null){<p class="muted">@T["租金总额未填写，可继续保存；计费周期、押金和安装交付条件请在合同条款中说明。"]</p>}</div></section>
+}else{<section class="panel price-panel">@if(!historical && sourceOrder?.Status=="draft" && (contract is null || contract.Status=="draft")){<p class="muted">@T["来源订单为草稿，可送审和批准合同。登记签署前请确认订单。"]</p>}
+@if(contract?.OrderLinesChanged==true && draft.ReviewedOrderVersion.HasValue){<details><summary>@T["更新前的合同明细"]</summary><SalesLines Document="@(SalesUi.SnapshotLines(contract.Lines))" Amounts="amount.HasValue"/></details>}
+@if(!historical && sourceOrder is not null && contract?.OrderLinesChanged==true){<p class="panel-body" role="status">@T["来源订单明细已变化，请对照来源订单核对合同标的、付款约定及正文。"] @if(editable && actor!.Has("order.amount.read")){<button type="button" class="button" @onclick="ReviewOrder">@T["载入最新订单明细"]</button>}</p>}<details class="panel-fold" open="@(snapshot.Lines.Count>0||contract?.OrderLinesChanged==true)"><summary class="panel-head"><h2>@T["合同标的"]</h2><span class="fold-facts">@T.Format("共 {0} 项",snapshot.Lines.Count)</span><small>@T["来源订单明细"]</small></summary><div class="panel-body"><SalesLines Document="snapshot" Amounts="amount.HasValue"/></div></details></section>}
+@if(amount is not null&&!draft.IndependentRental&&contract?.DirectArchive!=true){<section class="panel"><div class="panel-body"><label>@T["合同约定总额"]<InputNumber @bind-Value="draft.Amount" step="0.01" disabled="@(!editable||!Can("contract.amount.override"))"/></label><label>@T["金额差异原因"]@if(editable){<InputText @bind-Value="draft.AmountReason" maxlength="1000"/>}else{<DocumentValue Value='@(draft.AmountReason)'/>}</label><p class="muted">@T["合同金额独立保存，与订单有差异须说明；订单金额不变。"]</p></div></section>}
+
+@if(Can("contract.amount.read")){<FoldPanel Title="@T["合同条款"]" Facts="@TermsFacts" Open="@editable"><div class="panel-body"><div class="form-grid"><label class="wide">@T["合同条款 / 补充说明（可选）"]@if(editable){<InputTextArea aria-label='@T["合同条款"]' @bind-Value="draft.Terms" maxlength="@ContractRules.TermsMaxLength" rows="5"/>}else{<DocumentValue Value='@(draft.Terms)'/>}</label><p class="muted wide">@T[contract?.DirectArchive==true?"合同原文请在附件中查看。":"完整合同可作为附件上传，无需重复录入全文。批准前须有条款或合同正文附件。"]</p></div></div></FoldPanel>}
+@if(actor is not null){<ContractSigningParty Draft="draft" Actor="actor" Editable="editable" Collapsed="@(!editable)" Snapshot="@(contract?.SigningParty)" SavedPartyId="@(contract?.SigningPartyId)" Changed="StateHasChanged"/>}
+@if(contract?.DirectArchive!=true){<BillingPanel Actor="actor" Kind="contract" Access="contract?.Access" @bind-Value="draft.Billing" Editable="@editable" Historical="@historical" CustomerName="@(contract?.CustomerName??snapshot.CustomerName)"/>}
+</DocumentTabPanel>
+</fieldset></EditForm>
+<DocumentTabPanel Name="contract-payments">
+@if(!historical&&actor is { IsCustomer:false }&&contract is not null&&Can("contract.amount.read")){
+ <ContractReceiptPanel @key="(contract.Id,contract.Version)" Contract="contract" Actor="actor" Files="files" Disabled="@(busy||uploadBusy||ContractNeedsSave)" Changed="CollaborationChanged"/>
+}
+<EditForm Model="draft" OnSubmit="Save" FormName="contractPayments"><fieldset disabled="@(!canSave||busy)">
+@if(amount is not null&&(editable||draft.Payments.Count>0)){<section class="panel"><div class="panel-head"><h2>@T["付款约定"]</h2>@if(editable){<button type="button" class="button" @onclick="AddPayment">@T["添加付款节点"]</button>}</div><div class="table-wrap"><table><thead><tr><th>@T["节点名称"]</th><th>@T["触发条件"]</th><th>@T["约定日期"]</th><th>@T["比例 / %"]</th><th>@T["金额 / CNY"]</th><th></th></tr></thead><tbody>@foreach(var payment in draft.Payments){<tr @key="payment"><td class="text-cell">@if(editable){<InputText aria-label='@T["付款节点名称"]' @bind-Value="payment.Label" maxlength="100"/>}else{<DocumentValue Value='@(payment.Label)'/>}</td><td><InputSelect disabled="@(!editable)" aria-label='@T["付款触发条件"]' @bind-Value="payment.Trigger">@foreach(var t in new[]{"签署后","发货前","验收后","约定日期","其他"}){<option value="@t">@T[t]</option>}</InputSelect></td><td class="nowrap">@if(editable){<DateInput aria-label='@T["付款约定日期"]' @bind-Value="payment.DueDate"/>}else{<DocumentValue Value='@(payment.DueDate?.ToString("yyyy-MM-dd"))'/>}</td><td><InputNumber disabled="@(!editable)" aria-label='@T["付款比例"]' min="0" max="100" step="0.000001" @bind-Value="payment.Percentage"/></td><td><InputNumber disabled="@(!editable)" aria-label='@T["付款节点金额"]' step="0.01" min="0.01" @bind-Value="payment.Amount"/></td><td>@if(editable){<button class="button" type="button" @onclick="()=>draft.Payments.Remove(payment)">@T["移除"]</button>}</td></tr>}</tbody></table></div><div class="panel-body muted">@T.Format("约定合计 ¥{0} / 合同金额 ¥{1}。付款约定不代表已收款。",SalesUi.Money(draft.Payments.Sum(p=>p.Amount)),SalesUi.Money(draft.Amount??amount))</div></section>}
+@if(editable){<p class="muted">@T["比例模式须全部填写并合计 100%；金额会在保存时计算，尾差归最后节点。"]</p>}
+</fieldset></EditForm>
+</DocumentTabPanel>
+
+<DocumentTabPanel Name="contract-invoices">
+@if(!historical&&actor is { IsCustomer:false }&&contract is not null&&Can("contract.amount.read")){
+ <ContractInvoicePanel @key="(contract.Id,contract.Version)" Contract="contract" Actor="actor" Files="files" Disabled="@(busy||uploadBusy||ContractNeedsSave)" Changed="CollaborationChanged"/>
+}
+</DocumentTabPanel>
+
+<DocumentTabPanel Name="contract-activity">
+
+@if(contract is not null){<DocumentActivity FlowTarget='new("contract",contract!.Id,contract!.VersionId)' Target='new("contract",contract.Id)' Version="contract.Version" Historical="historical" CurrentRequested="()=>Load()" Changed="CollaborationChanged"/>}
+</DocumentTabPanel>
+<DocumentTabPanel Name="contract-files">
+
+
+@if(contract is not null&&actor is not null){
+@if(contract.ApprovedBodyPdfFileId is not null){<section class="panel"><div class="panel-body"><strong>@T["批准的合同正文"]</strong> <span class="tag green">@T["已钉住 PDF"]</span><p class="muted">@T["批准时钉住的不可变载体；之后重新生成或上传文件都不会替换它。"]</p>@if(Can("contract.attachment.read")){<div class="actions"><FileDownload Url="@ApprovedBodyUrl(false)" Label="下载已批准正文 PDF"/><a class="button" href="@ApprovedBodyUrl(true)" target="_blank" rel="noopener">@T["在新窗口打开 PDF ↗"]</a></div>}</div></section>}
+@if(contract.BodyOutputId is Guid body){<section class="panel"><div class="panel-body"><strong>@T["当前选用的合同正文"]</strong><p>@T["已选用的生成文件；签署前请核对标题与正文。批准时固定的 PDF 另行保留。"]</p>@if(Can("contract.print")&&actor.Has("template.use")){@if(bodyOutput is not null){<DocumentOutputLinks Id="bodyOutput.Id" Format="@bodyOutput.Format" HasOffice="bodyOutput.HasOffice" HasPdf="bodyOutput.HasPdf"/>}}</div></section>}
+else if(contract.ApprovedBodyFileId is Guid file&&contract.ApprovedBodyPdfFileId is null){<section class="panel"><div class="panel-body"><strong>@T["批准的合同正文"]</strong><p>@files.FirstOrDefault(f=>f.Id==file)?.Name</p>@if(Can("contract.attachment.read")){<FileDownload Url="@($"files/attachments/{file}/download")" Label="下载合同正文"/>}</div></section>}
+@if(ApprovedBodyCarrierNote is string note){<p class="muted">@T[note]</p>}
+@if(actor.Has("system.role")&&(!Can("contract.print")||!actor.Has("template.use"))){<section class="panel"><div class="panel-body"><p>@T["生成合同文件需要合同打印与模板使用权限，可在角色授权中配置。"]</p><a class="button" href="settings/roles">@T["配置角色权限"]</a></div></section>}
+@if(!contract.DirectArchive){<DocumentPrintPanel Target='new("contract",contract.Id,contract.Revision)' Actor="actor" Authorization='ResourceAuthorization.For(contract)' Version="contract.Version" Disabled="@(busy||(canSave&&saved!=Fingerprint()))" BodySelectionAllowed="@(editable||titleEditable&&contract.BodyTitleNeedsReview)" SelectedOutputId="contract.BodyOutputId" Changed="AttachmentsChanged"/>}
+<DocumentAttachments Target='new("contract",contract.Id,contract.VersionId)' Actor="actor" Authorization='ResourceAuthorization.For(contract)' Version="contract.Version" Status="@contract.Status" Historical="historical" DraftEditable="flowEditable" DirectArchive="contract.DirectArchive" ApprovedBodyFileId="contract.ApprovedBodyFileId" SignedFileId="contract.SignedFileId" Disabled="@(busy||(canSave&&saved!=Fingerprint()))" Changed="AttachmentsChanged"/>}
+</DocumentTabPanel>
+</ChildContent></DocumentTabs>
+@if(contract is {BusinessKind:"rental",DirectArchive:false}&&actor?.Has("loan.view")==true){<section class="panel"><div class="panel-head"><h2>@T["租借履约"]</h2><div class="actions"><a class="text-link" href="loans?contract=@contract.Id">@T["查看租借记录"]</a>@if(actor.Has("loan.write")){<a class="button" href="loans?contract=@contract.Id&create=true">@T["登记租借"]</a>}</div></div><div class="panel-body"><p class="muted">@T["设备交出、归还和逾期由租借台账记录；合同归档不代表设备已交付或租金已结清。"]</p></div></section>}
+@if(canSave){<FormSaveBar Dirty="@(contract is null||ContractNeedsSave)" Busy="busy"><button type="button" class="button primary" disabled="@busy" @onclick="Save">@T[editable?"保存合同草稿":"保存合同资料"]</button></FormSaveBar>}
+
+}
+
+@code{
+DocumentOutput? bodyOutput;DocumentFlowAvailableAction? flowAction;bool flowEditable=true;
+void SelectFlowAction(DocumentFlowAvailableAction action){flowAction=action;Begin(action.Code);}
+
+ void CloseAction(){if(busy||uploadBusy)return;pending="";error=null;uploadCategory=null;actionSuccess=null;}
+ string? uploadCategory,actionSuccess;bool focusTerms,uploadBusy;
+ bool ApprovalContentReady=>!Can("contract.attachment.read")||contract?.BodyOutputId is not null||!string.IsNullOrWhiteSpace(contract?.Terms)||files.Any(f=>f.Category is "合同正文" or "签署件");
+ // bodyOutput is null when the viewer lacks print access, so the server stays the only authority there.
+ bool ApprovalBodyCarrierReady=>contract?.BodyOutputId is null||bodyOutput is null||bodyOutput.HasPdf;
+ string ApprovedBodyUrl(bool preview)=>$"files/contracts/{contract!.Id}/approved-body?revision={contract.Revision}"+(preview?"&preview=true":"");
+ string? ApprovedBodyCarrierNote
+ {
+  get
+  {
+   if(contract is null||contract.Status=="draft"||contract.ApprovedBodyPdfFileId is not null)return null;
+   if(contract.BodyOutputId is not null)return "此合同批准时尚未固定 PDF，正文仍为 Word 文件。";
+   if(contract.ApprovedBodyFileId is not null)return "本次批准的正文是可编辑的 Word 原件，没有不可变载体。";
+   return null;
+  }
+ }
+ IReadOnlyList<DocumentAttachment> BodyFiles=>files.Where(f=>f.Category is "合同正文" or "签署件").ToArray();Guid bodyFile;
+ void OpenPrinting(){CloseAction();section="contract-files";}
+ IReadOnlyList<DocumentAttachment> SigningFiles=>files.Where(f=>f.Category=="签署件").ToArray();
+ void EditTerms(){CloseAction();section="contract-content";focusTerms=true;}
+ async Task ActionAttachmentChanged(string message){var previous=files.Select(f=>f.Id).ToHashSet();await Load();if(pending=="sign")signedFile=SigningFiles.FirstOrDefault(f=>!previous.Contains(f.Id))?.Id??signedFile;uploadCategory=null;error=null;actionSuccess=message;}
+ string section="contract-content";
+ void RentalAmountChanged(decimal? value){draft.Amount=value;amount=value;}
+ Task PickRentalCustomer(PickerItem c){draft.CustomerId=c.Id;draft.Contact=null;draft.Billing=null;customer=c.Name;if(string.IsNullOrWhiteSpace(draft.Title))draft.Title=c.Name+"租赁合同";return Task.CompletedTask;}
+ async Task AddRentalSku(PickerItem p){try{var product=await Workspace.ProductAsync(p.Id);if(product.Kind!=ProductKinds.Goods)throw new RuleViolation("租赁物件须选择实物产品。");draft.Lines??=[];if(draft.Lines.Count>=100)throw new RuleViolation("最多 100 行。");var line=new QuoteLineInput{ProductId=p.Id,SpecificationId=p.SpecificationId,SpecificationVersion=p.SpecificationVersion,Quantity=1,Unit=product.Unit};draft.Lines.Add(line);rentalNames[line.Id]=product.Name;}catch(RuleViolation ex){error=ex.Message;}}
+ string ContractFacts=>string.Join(" · ",new[]{draft.Title,draft.ExternalNumber,draft.Date.ToString("yyyy-MM-dd"),draft.CounterpartySigner}.Where(s=>!string.IsNullOrWhiteSpace(s)));
+ SourceOrderLink? sourceOrder;
+ [SupplyParameterFromQuery(Name="returnTo")]public string? ReturnTo{get;set;}
+ [SupplyParameterFromQuery(Name="fromSection")] public string? FromSection{get;set;}
+ string ReturnSection=>FromSection switch{"content" or "activity" or "files"=>FromSection,_=>"delivery"};
+ bool ReturningToOrder=>ready && FromOrder.HasValue && FromOrder==sourceOrder?.Id;
+ string OrderOrigin(string separator){var values=new List<string>();if(ReturningToOrder){values.Add($"fromOrder={FromOrder}");values.Add($"fromSection={ReturnSection}");}if(DocumentNavigation.LocalReturn(ReturnTo) is string origin)values.Add("returnTo="+Uri.EscapeDataString(origin));return values.Count==0?"":separator+string.Join("&",values);}
+ [SupplyParameterFromQuery(Name="rental")]public bool Rental{get;set;}Dictionary<Guid,string> rentalNames=[];
+ [Parameter]public Guid? Id{get;set;}[SupplyParameterFromQuery(Name="section")]public string? RequestedSection{get;set;}[SupplyParameterFromQuery(Name="draft")]public Guid? TemporaryDraft{get;set;}[SupplyParameterFromQuery(Name="order")]public Guid? OrderId{get;set;}[SupplyParameterFromQuery(Name="fromOrder")]public Guid? FromOrder{get;set;}Actor? actor;Contract? contract;ContractDraft draft=new();SalesDocument snapshot=new();decimal? amount;string cancelReason="",customer="",pending="",saved="";bool ready,busy,historical;string? error,success;Guid actionKey,signedFile;DateOnly signedDate=BusinessDate.Today;IReadOnlyList<ContractRevision> revisions=[];IReadOnlyList<DocumentAttachment> files=[];
+ bool Can(string permission)=>actor is not null&&ResourceAuthorization.For("contract",contract?.Access??new(actor.CompanyId,actor.Id)).Can(actor,permission,"contract.amount.read");bool editable=>flowEditable&&!historical&&(contract is null||(contract.Status=="draft"&&(contract.IndependentDraft||contract.OrderStatus is "draft" or "confirmed")))&&Can("contract.write");
+ bool contactEditable=>!historical&&contract?.Status=="approved"&&Can("contract.write");
+ bool titleEditable=>!historical&&(contract is null||contract.TitleEditable)&&Can("contract.write");
+ bool canSave=>editable||contactEditable||titleEditable;
+ string? TermsFacts=>FoldPanel.Preview(draft.Terms);
+ string ActionTitle=>pending switch{"approve"=>"批准合同","sign"=>"登记签署","archive"=>"归档合同","revise"=>"新建修订版","cancel"=>"取消未签合同",_=>""};string Fingerprint()=>System.Text.Json.JsonSerializer.Serialize(draft);
+ protected override async Task OnParametersSetAsync(){if(loadedRoute==Navigation.Uri)return;loadedRoute=Navigation.Uri;KeepDraft();error=success=null;pending="";await Load();RestoreDraft();if(RequestedSection is "content" or "files" or "activity" or "payments" or "invoices")section="contract-"+RequestedSection;}
+ async Task Load(int? revision=null){ready=false;sourceOrder=null;try{actor=await Workspace.MeAsync();files=[];if(Id is null){if(OrderId is null&&!Rental){contract=null;if(!SalesUi.CanStartSalesContract(actor))error="新建销售合同需要合同写入、销售订单查看和相应金额查看权限。";return;}contract=null;historical=false;ResourceAuthorization.For("contract",new(actor.CompanyId,actor.Id)).Require(actor,"contract.write","contract.amount.read");if(Rental){draft=new(){IndependentRental=true,Lines=[]};snapshot=new();customer="";amount=null;}else{var o=await Sales.OrderAsync(OrderId!.Value);if(o.Status is not ("draft" or "confirmed")||o.Gross is null)throw new RuleViolation("请选择可读取金额的草稿或已确认订单。");snapshot=o;customer=o.CustomerName;sourceOrder=new(o.Id,o.Number,o.Status);amount=o.Gross;draft=new(){Billing=o.Billing,Contact=o.BusinessContact,OrderId=o.Id,ReviewedOrderVersion=o.Version,Title=o.Title.Length>0?o.Title:o.CustomerName+"销售合同",Terms=o.Terms??"",Amount=o.Gross,Payments=o.Status=="draft"?[]:[new(){Label="合同款",Amount=o.Gross.Value}]};}}
+ else{contract=await Contracts.GetAsync(Id.Value,revision);bodyOutput=null;if(contract.BodyOutputId is Guid selectedBody&&Can("contract.print")&&actor?.Has("template.use")==true)bodyOutput=(await Printing.GetAsync(new("contract",contract.Id,contract.Revision))).Outputs.SingleOrDefault(o=>o.Id==selectedBody);revisions=await Contracts.RevisionsAsync(Id.Value);historical=contract.Revision!=revisions[0].Revision;customer=contract.CustomerName;sourceOrder=contract.OrderId is Guid order && actor?.Has("order.view")==true?await Contracts.SourceOrderLinkAsync(order):null;amount=contract.Amount;draft=new(){IndependentRental=contract.IndependentDraft,CustomerId=contract.IndependentDraft?contract.CustomerId:Guid.Empty,Lines=contract.IndependentDraft?contract.Lines.Select(QuoteLineInput.From).ToList():null,SigningPartyId=contract.SigningPartyId,Amount=contract.Amount,AmountReason=contract.AmountReason,Billing=contract.Billing,Contact=contract.BusinessContact,CounterpartySigner=contract.CounterpartySigner,CounterpartySignerTitle=contract.CounterpartySignerTitle,Id=contract.Id,OrderId=contract.OrderId.GetValueOrDefault(),Version=contract.Version,Date=contract.Date,Title=contract.Title,ExternalNumber=contract.ExternalNumber,Terms=contract.Terms??"",EffectiveFrom=contract.EffectiveFrom,EffectiveTo=contract.EffectiveTo,Payments=contract.Payments.Select(p=>new PaymentMilestone{Position=p.Position,Label=p.Label,Trigger=p.Trigger,DueDate=p.DueDate,Amount=p.Amount,Percentage=p.Percentage}).ToList()};snapshot=new(){CustomerId=contract.CustomerId,CustomerName=contract.CustomerName,Lines=contract.Lines,OriginalGross=contract.Lines.Sum(l=>l.OriginalGross),Gross=contract.Lines.Sum(l=>l.Gross??0),Net=contract.Lines.Sum(l=>l.Net),Tax=contract.Lines.Sum(l=>l.Tax)};if(Can("contract.attachment.read"))files=(await Attachments.ListAsync(new("contract",contract.Id,contract.VersionId))).Where(f=>f.RemovedAt is null).ToArray();}rentalNames=contract?.Lines.ToDictionary(l=>l.Id,l=>l.ProductName)??[];if(contract is null){var parties=await Parties.ListAsync();draft.SigningPartyId=parties.SingleOrDefault(p=>p.Default)?.Id??(parties.Count==1?parties[0].Id:null);}
+ saved=Fingerprint();ready=true;}catch(RuleViolation ex){error=ex.Message;}}
+ async Task ReviewOrder()
+ {
+  try{
+   var order=await Sales.OrderAsync(contract!.OrderId!.Value);
+   if(order.Gross is null)throw new RuleViolation("缺少订单金额读取权限。");
+   if(draft.Amount==snapshot.Gross)draft.Amount=order.Gross;
+   amount=draft.Amount;snapshot=order;draft.ReviewedOrderVersion=order.Version;
+   success="已载入订单明细，请核对付款约定及正文后保存。";
+  }catch(RuleViolation ex){error=ex.Message;}
+ }
+ void AddPayment(){if(draft.Payments.Count<20)draft.Payments.Add(new(){Label="付款节点",Amount=Math.Max(0,(amount??0)-draft.Payments.Sum(p=>p.Amount))});}
+ async Task ChangeRevision(ChangeEventArgs e){if(canSave&&saved!=FingerprintDraft()&&!await JS.InvokeAsync<bool>("confirm",T["切换版本将放弃未保存内容，确定继续？"]))return;Drafts.Clear(draftKey);restored=false;Drafts.Open(draftKey);pending="";error=success=null;await Load(int.Parse(e.Value!.ToString()!));}
+ async Task Save(){if(busy)return;busy=true;error=success=null;try{var id=await Contracts.SaveAsync(draft,Guid.NewGuid());suppressDraft=true;Drafts.Clear(draftKey);restored=false;if(Id is null){var url=$"contracts/{id}"+OrderOrigin("?");Tabs.Replace(draftKey,url);Notices.Show("合同草稿已保存");Navigation.NavigateTo(url);}else{await Load();Drafts.Open(draftKey);suppressDraft=false;}pending="";success=contract?.BodyTitleNeedsReview==true?ContractRules.BodyTitleReviewMessage:editable?"合同草稿已保存":"合同资料已保存";}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}}
+ bool settlementChecked;
+ void Begin(string action){settlementChecked=false;error=success=null;if(canSave&&saved!=Fingerprint()){error="合同有未保存修改，请先保存。";return;}pending=action;cancelReason="";actionKey=Guid.NewGuid();bodyFile=contract?.BodyOutputId is null&&BodyFiles.Count==1?BodyFiles[0].Id:Guid.Empty;signedFile=SigningFiles.Count==1?SigningFiles[0].Id:Guid.Empty;signedDate=BusinessDate.Today;uploadCategory=null;actionSuccess=null;}
+ async Task Act(){if(busy||uploadBusy||contract is null)return;busy=true;error=success=null;try{if(canSave&&saved!=Fingerprint())throw new RuleViolation("合同有未保存修改。");var title=ActionTitle;await BusinessActions.ExecuteAsync(new("contract",contract.Id,contract.Version,actionKey,flowAction?.Key??pending,pending=="cancel"?cancelReason:"",signedDate,pending=="approve"?bodyFile:pending=="sign"?signedFile:null){Checked=pending=="archive"&&settlementChecked,DefinitionId=flowAction?.DefinitionId,FlowVersion=flowAction?.FlowVersion});pending="";await Load();success=title+"已完成";}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}}
+  async Task CollaborationChanged(){if(canSave&&saved!=Fingerprint())return;await Load(historical?contract?.Revision:null);}
+async Task AttachmentsChanged(string message){pending="";await Load();success=message;}
+}
+
+@code{
+ string draftKey="",loadedRoute="";bool restored,suppressDraft;readonly Guid anotherDraft=Guid.NewGuid();
+ sealed record ContractEditState(ContractDraft Draft, string Baseline, SalesDocument? ReviewedSnapshot=null);
+ void KeepDraft(){if(!suppressDraft&&ready&&actor is not null&&draftKey.Length>0)Drafts.Track(draftKey,new ContractEditState(draft, saved, contract is not null && draft.ReviewedOrderVersion.HasValue?snapshot:null),ready&&canSave&&FingerprintDraft()!=saved);}
+ string FingerprintDraft()=>Fingerprint();
+ void RestoreDraft()
+ {
+  if(actor is null)return;Drafts.Bind(actor.CompanyId,actor.Id);
+  draftKey=WorkspaceTabs.Group(Navigation.ToBaseRelativePath(Navigation.Uri)).Key;Drafts.Open(draftKey);restored=false;suppressDraft=false;
+  var cached=Drafts.Read<ContractEditState>(draftKey);
+  if(cached is not null&&ready&&canSave&&(editable||cached.Draft.Version==contract?.Version)){draft=cached.Draft;saved=cached.Baseline;restored=true;if(cached.ReviewedSnapshot is {} reviewed){snapshot=reviewed;amount=draft.Amount;}}
+  else if(cached is not null)Drafts.Clear(draftKey);
+  var number=contract?.Number;if(number is not null)Tabs.Title(draftKey,number);
+ }
+ protected override async Task OnAfterRenderAsync(bool firstRender){KeepDraft();if(focusTerms){focusTerms=false;await JS.InvokeVoidAsync("monoDocumentFocus",T["合同条款"]);}await base.OnAfterRenderAsync(firstRender);}
+ public override void Dispose(){KeepDraft();base.Dispose();}
+ async Task ReloadDraft(){suppressDraft=true;Drafts.Clear(draftKey);restored=false;await Load();Drafts.Open(draftKey);suppressDraft=false;}
+}
+
+@code{
+ bool ContractNeedsSave=>canSave&&saved!=Fingerprint();
+}

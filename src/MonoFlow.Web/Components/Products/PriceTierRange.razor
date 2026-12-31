@@ -1,0 +1,9 @@
+@if(Tier.Maximum is {} maximum){@T.Format("{0}–{1} {2}",Quantity(Tier.Minimum),Quantity(maximum),T[Unit])}
+else if(NextMinimum is {} next){@T.Format("{0} 至不足 {1} {2}",Quantity(Tier.Minimum),Quantity(next),T[Unit])}
+else{@T.Format("{0} {1}及以上",Quantity(Tier.Minimum),T[Unit])}
+@code{
+ [Parameter,EditorRequired]public PriceTier Tier{get;set;}=null!;
+ [Parameter]public decimal? NextMinimum{get;set;}
+ [Parameter]public string Unit{get;set;}="";
+ static string Quantity(decimal value)=>value.ToString("0.##",System.Globalization.CultureInfo.InvariantCulture);
+}

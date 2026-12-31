@@ -1,0 +1,49 @@
+<section class="document-progress @(State.Stopped ? "is-stopped" : "")" aria-label='@T["单据进度"]'>
+    <div class="progress-heading">
+        <strong>@T["单据进度"]</strong>
+        <span class="progress-summary">@T[State.Summary]</span>
+        @if(Historical){<small class="progress-history">@T["历史快照，只读"]</small>}
+        @if(HeaderActions is not null){<div class="progress-header-actions">@HeaderActions</div>}
+    </div>
+    <div class="progress-scroll"><ol class="progress-track @(State.Branches.Count > 0 ? "has-branches" : "")" style="@($"--progress-columns:{State.Steps.Count}")">
+        @for(var i = 0; i < State.Steps.Count; i++)
+        {
+            var step = State.Steps[i];
+            var branches = State.Branches.Where(b => b.From == step.Key).ToArray();
+            <li class="progress-item">
+                <div class="progress-step @step.State" aria-current='@(step.State == "current" ? "step" : null)'>
+                    <span class="step-marker" aria-hidden="true">@(step.State == "done" ? "✓" : (i + 1).ToString())</span>
+                    <span class="step-copy">
+                        <strong>@T[step.Label]</strong>
+                        <small>@T[step.Detail.Length > 0 ? step.Detail : step.State switch { "done" => "已完成", "current" => "当前阶段", "stopped" => "未继续", _ => "待处理" }]</small>
+                    </span>
+                </div>
+                @if(branches.Length > 0){<div class="branch-group @(branches.Length > 1 ? "multiple" : "")">
+                @foreach(var branch in branches)
+                {
+                    <div class="branch-path">
+                        <span class="branch-connector" aria-hidden="true">↓</span>
+                        <div class="branch-card @(branch.Done ? "done" : branch.Selected ? "selected" : "")" aria-current='@(branch.Current ? "step" : null)'>
+                            <span class="branch-marker" aria-hidden="true">@(branch.Done ? "✓" : branch.Selected ? "!" : "○")</span>
+                            <span class="step-copy"><strong>@T[branch.Label]</strong><small>@T[branch.Done ? "已完成" : branch.Current ? "当前阶段" : "其他分支"]</small></span>
+                        </div>
+                    </div>
+                }
+                </div>}
+            </li>
+        }
+    </ol></div>
+    @if(State.Quantity.Length > 0){<p class="progress-quantity">@T[State.QuantityLabel]：@State.Quantity</p>}
+    @if(State.Note.Length > 0){<p class="progress-note">@T[State.Note]</p>}
+    @if(Actions is not null || State.Next.Length > 0 && !Historical){<div class="progress-footer">
+        @if(State.Next.Length > 0 && !Historical){<p class="progress-next"><strong>@T["下一步"]：</strong>@T[State.Next]</p>}
+        @if(Actions is not null){<div class="progress-actions">@Actions</div>}
+    </div>}
+</section>
+
+@code {
+    [Parameter, EditorRequired] public DocumentProgressState State { get; set; } = null!;
+    [Parameter] public bool Historical { get; set; }
+    [Parameter] public RenderFragment? Actions { get; set; }
+    [Parameter] public RenderFragment? HeaderActions { get; set; }
+}

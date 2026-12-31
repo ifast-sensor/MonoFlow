@@ -1,0 +1,78 @@
+@{var visible=RoleAuthorization.Rows.Where(Matches).OrderBy(p=>RoleAuthorization.SortOrder(p.Code)).ToArray();}
+<div class="permission-editor">
+    <div class="permission-toolbar">
+        <label>@T["搜索功能"]<input type="search" placeholder="@T["功能名称或权限编码"]" @bind="search" @bind:event="oninput" /></label>
+        <label>@T["模块"]<select @bind="module"><option value="">@T["全部模块"]</option>@foreach(var m in RoleAuthorization.Modules){<option value="@m.Key">@T[m.Label]</option>}</select></label>
+    </div>
+    <div class="permission-summary"><span>@T.Format("当前显示 {0} 项",visible.Length) @if(Model is not null){<span> · @T.Format("已选 {0} 项",visible.Count(Selected))</span>}</span>
+        @if(Model is not null){<div class="actions"><button type="button" class="button" disabled="@(visible.Length==0)" @onclick="()=>Select(visible.SelectMany(p=>p.Codes),true)">@T["全选当前显示"]</button> <button type="button" class="button" disabled="@(visible.Length==0)" @onclick="()=>Select(visible.SelectMany(p=>p.Codes),false)">@T["全不选当前显示"]</button></div>}
+    </div>
+    @if(Model is not null){<p class="permission-note">@T["仅修改当前模块的搜索结果；已有范围保留，新增授权使用默认范围。"]</p>}
+    <p class="permission-note">@T["小易沿用角色权限和数据范围，写入按确认方式办理。"]</p>
+    @foreach(var m in RoleAuthorization.Modules){var rows=visible.Where(p=>RoleAuthorization.Module(p.Code)==m.Key).ToArray();if(rows.Length==0)continue;
+        <section class="permission-group" data-module="@m.Key">
+            <header><div><h3>@T[m.Label]</h3><small>@(Model is null ? T.Format("{0} 项功能",rows.Length) : T.Format("已选 {0} / {1} 项",rows.Count(Selected),rows.Length))</small></div>
+                @if(Model is not null){<div><button type="button" class="group-action" @onclick="()=>Select(rows.SelectMany(p=>p.Codes),true)">@T["全选本组"]</button><span aria-hidden="true"> / </span><button type="button" class="group-action" @onclick="()=>Select(rows.SelectMany(p=>p.Codes),false)">@T["全不选本组"]</button></div>}
+            </header>
+            @if(m.Key=="settlement"){<p class="permission-note settlement-note">@T["勾选功能同时授权订单和合同。可分别调整范围或选择未授权，已有授权保持不变。"]</p>}
+            <div class="permission-columns"><span>@T["功能"]</span><span>@T["数据范围"]</span><span>@T["小易能力"]</span></div>
+            @foreach(var p in rows){
+                var paired=p.Codes.Length>1;
+                var agent=AgentPermissionCapabilities.For(p.Codes[0]);
+                <div class="permission-row" data-permission="@p.Code">
+                    <div>
+                        <label class="permission-check">
+                            @if(Model is not null){<input type="checkbox" aria-label="@T[p.Label]" checked="@Selected(p)" @onchange="e=>Select(p.Codes,e.Value is true)"/>}
+                            <span>@T[p.Label]</span>
+                        </label>
+                        @if(paired){
+                            @if(Selected(p)&&!p.Codes.All(Has)){<small class="permission-meta">@T["部分授权"]</small>}
+                        }else{
+                            <small class="permission-meta">@T[RoleAuthorization.Category(p.Code)] <span title="@p.Code">· @p.Code</span></small>
+                        }
+                    </div>
+                    <div>
+                    @foreach(var code in p.Codes){
+                        var grant=Model?.Grants.FirstOrDefault(g=>g.Permission==code);
+                        var subject=paired?T[code.StartsWith("order.")?"订单":"合同"]:"";
+                        @if(Model is null){
+                            <span class="scope-list">@subject @string.Join(" / ",PermissionCatalog.AllowedScopes(code).Select(s=>T[RoleAuthorization.ScopeLabel(s)]))</span>
+                        }else if(paired||grant is not null){
+                            <label class="scope-choice" title="@(code)">@subject
+                                <select aria-label="@T.Format("{0}数据范围",subject+T[p.Label])" value="@(grant?.Scope.ToString()??"")" @onchange="e=>Scope(code,e.Value?.ToString())">
+                                    @if(paired){<option value="">@T["未授权"]</option>}
+                                    @foreach(var scope in PermissionCatalog.AllowedScopes(code)){<option value="@scope">@T[RoleAuthorization.ScopeLabel(scope)]</option>}
+                                </select>
+                            </label>
+                        }else{<span class="muted">@T["未授权"]</span>}
+                    }
+                    </div>
+                    <div><span class="capability @(agent.Tools.Count>0?"connected":"")" title="@(paired?string.Join(" ",p.Codes.Select(c=>T[AgentPermissionCapabilities.For(c).Description])):T[agent.Description])">@(paired?T[p.Label]:T[agent.Label])</span></div>
+                </div>
+            }
+        </section>
+    }
+    @if(visible.Length==0){<EmptyState Title="没有匹配的功能"/>}
+</div>
+@code {
+    [Parameter] public RoleInfo? Model {get;set;}
+    [Parameter] public EventCallback Changed {get;set;}
+    string search="",module="";
+    bool Matches(RoleAuthorization.PermissionRow p){
+        if(module!=""&&RoleAuthorization.Module(p.Code)!=module)return false;
+        bool Contains(string text)=>text.Contains(search.Trim(),StringComparison.OrdinalIgnoreCase);
+        return string.IsNullOrWhiteSpace(search)||Contains(p.Label)||Contains(T[p.Label])||
+            p.Codes.Any(c=>Contains(c)||Contains(AgentPermissionCapabilities.For(c).Label));
+    }
+    bool Selected(RoleAuthorization.PermissionRow row)=>row.Codes.Any(Has);
+    bool Has(string code)=>Model?.Grants.Any(g=>g.Permission==code)==true;
+    async Task Select(IEnumerable<string> codes,bool selected){if(Model is null)return;RoleAuthorization.Select(Model,codes,selected);await Changed.InvokeAsync();}
+    async Task Scope(string code,string? value){
+        if(Model is null)return;
+        if(value==""){await Select([code],false);return;}
+        if(!Enum.TryParse<DataScope>(value,out var scope)||!PermissionCatalog.AllowedScopes(code).Contains(scope))return;
+        Model.Grants.RemoveAll(g=>g.Permission==code);
+        Model.Grants.Add(new(code,scope));
+        await Changed.InvokeAsync();
+    }
+}

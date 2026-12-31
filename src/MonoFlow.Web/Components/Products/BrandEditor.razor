@@ -1,0 +1,8 @@
+<EditForm Model="Model" OnSubmit="Saved" FormName="brand-editor"><fieldset disabled="@Busy">
+<label>@T["厂商／品牌名称"]<InputText @bind-Value="Model.Name" maxlength="360"/></label>
+<label class="check"><InputCheckbox @bind-Value="Model.Active"/>@T["启用"]</label>
+<label class="check"><InputCheckbox @bind-Value="Model.Default"/>@T["新建产品默认选择"]</label>
+<p class="muted">@T["默认项只用于新建产品。改名或停用不会改变历史单据。"]</p>
+<div class="actions"><button class="button" type="button" @onclick="Cancelled">@T["取消"]</button><button class="button primary" type="submit">@T["保存厂商／品牌"]</button></div>
+</fieldset></EditForm>
+@code{[Parameter,EditorRequired]public ProductBrand Model{get;set;}=null!;[Parameter]public bool Busy{get;set;}[Parameter]public EventCallback Saved{get;set;}[Parameter]public EventCallback Cancelled{get;set;}}

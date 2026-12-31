@@ -1,0 +1,35 @@
+@page "/products/parameter-definitions"
+@attribute [Authorize]
+@inject WorkspaceService Service
+@inject IJSRuntime JS
+@if(!Embedded){<PageTitle>@T["参数定义 | 易单"]</PageTitle><div class="heading"><div><h1>@T["参数定义"]</h1><p>@T["每个分类使用统一的参数名称、类型和单位"]</p></div><a class="button" href="products">@T["返回产品"]</a></div>}
+<Feedback Error="@error" Success="@success" Busy="busy"/>
+@if(allowed){
+@if(!Embedded||model is null){
+<section class="panel catalog-panel"><div class="filters"><label>@T["产品分类"]<select aria-label='@T["产品分类"]' @bind="category" @bind:after="Load" disabled="@busy"><option value="@Guid.Empty">@T["请选择分类"]</option>@foreach(var c in categories){<option value="@c.Id">@c.Name @(!c.Active?T["（停用）"]:"")</option>}</select></label><button class="button primary" @onclick="New" disabled="@(busy||!CanCreate)">@T["新增参数定义"]</button></div>
+@if(category!=Guid.Empty&&!CanCreate){<p class="catalog-note">@T["此分类已停用，可维护既有参数，不能新增参数。"]</p>}
+@if(removal is not null){<MasterDataRemovePrompt Plan="removal" Busy="busy" Confirmed="Remove" Cancelled="()=>removal=null"/>}
+<div class="table-wrap"><table><thead><tr><th>@T["编码 / 名称"]</th><th>@T["类型"]</th><th>@T["单位"]</th><th>@T["必填"]</th><th>@T["状态"]</th><th class="right">@T["操作"]</th></tr></thead><tbody>@foreach(var d in definitions){<tr><td class="text-cell">@d.Key · @d.Label</td><td class="nowrap">@T[TypeLabel(d.Kind)]</td><td class="nowrap">@d.Unit</td><td class="nowrap">@T[d.Required?"是":"否"]</td><td><span class="tag">@T[d.Active?"启用":"停用"]</span></td><td><div class="actions"><button class="button" disabled="@busy" @onclick="()=>Edit(d)">@T["编辑"]</button>@if(canDelete){<button class="button danger" disabled="@busy" @onclick="()=>Preview(d)">@T["删除"]</button>}</div></td></tr>}</tbody></table></div>
+@if(definitions.Count==0){<EmptyState Title="暂无参数定义"/>}
+<div class="catalog-note">@T["删除时先检查引用：无引用则删除，有引用则转为停用并保留历史。"] @if(!canDelete){<span>@T["删除需单独授予产品删除权限。"]</span>}</div></section>
+}
+@if(model is not null){
+@if(Embedded){<h3>@T[model.Version==0?"新建参数定义":"编辑参数定义"]</h3><ParameterDefinitionEditor Model="model" Busy="busy" Saved="Save" Cancelled="CloseEditor"/>}
+else{<EditDrawer Title="@(model.Version==0?"新建参数定义":"编辑参数定义")" Busy="busy" HasUnsavedChanges="()=>Dirty" Closed="()=>model=null"><ChildContent><Feedback Error="@error" Busy="busy"/><ParameterDefinitionEditor Model="model" Busy="busy" Saved="Save" Cancelled="CloseEditor"/></ChildContent></EditDrawer>}
+}}
+@code{
+ [Parameter]public bool Embedded{get;set;}[Parameter]public Guid? InitialCategory{get;set;}[Parameter]public EventCallback Changed{get;set;}[Parameter]public EventCallback StateChanged{get;set;}
+ Guid category;bool allowed,busy,canDelete;string? error,success;ParameterDefinition? model;MasterDataRemoval? removal;string original="";
+ IReadOnlyList<Category> categories=[];IReadOnlyList<ParameterDefinition> definitions=[];
+ public bool Dirty=>model is not null&&original!=System.Text.Json.JsonSerializer.Serialize(model);public bool Busy=>busy;
+ bool CanCreate=>categories.Any(c=>c.Id==category&&c.Active);
+ protected override async Task OnInitializedAsync(){try{var actor=await Service.MeAsync();actor.Require("product.write");allowed=true;canDelete=actor.Has("product.delete");categories=await Service.CategoriesAsync();category=InitialCategory??categories.FirstOrDefault(c=>c.Active)?.Id??Guid.Empty;await Load();}catch(RuleViolation ex){error=ex.Message;}}
+ async Task Load(){error=success=null;model=null;removal=null;try{definitions=category==Guid.Empty?[]:await Service.ParameterDefinitionsAsync(category);}catch(RuleViolation ex){error=ex.Message;}}
+ void New(){if(!CanCreate)return;model=new(){CategoryId=category};original=System.Text.Json.JsonSerializer.Serialize(model);error=success=null;removal=null;}
+ void Edit(ParameterDefinition d){model=new(){Id=d.Id,CategoryId=d.CategoryId,Key=d.Key,Label=d.Label,Kind=d.Kind,Unit=d.Unit,Required=d.Required,SortOrder=d.SortOrder,Active=d.Active,Version=d.Version};original=System.Text.Json.JsonSerializer.Serialize(model);error=success=null;removal=null;}
+ async Task CloseEditor(){if(busy)return;if(Dirty&&!await JS.InvokeAsync<bool>("confirm",T["还有未保存的修改，确定关闭？"]))return;model=null;error=null;}
+ static string TypeLabel(string kind)=>kind switch{"Number"=>"数值","Boolean"=>"是 / 否",_=>"文本"};
+ async Task Save(){if(model is null||busy)return;busy=true;error=success=null;await StateChanged.InvokeAsync();try{if(model.Kind!="Number")model.Unit="";await Service.SaveParameterDefinitionAsync(model);await Load();success="参数定义已保存";await Changed.InvokeAsync();}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;await StateChanged.InvokeAsync();}}
+ async Task Preview(ParameterDefinition d){if(busy)return;busy=true;error=success=null;await StateChanged.InvokeAsync();try{removal=await Service.PreviewMasterDataRemovalAsync("parameter",new(d.Id,d.Version));}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;await StateChanged.InvokeAsync();}}
+ async Task Remove(){if(busy||removal is null)return;busy=true;error=success=null;await StateChanged.InvokeAsync();try{var action=await Service.RemoveMasterDataAsync(removal);await Load();success=action=="deactivate"?"参数定义已停用，历史参数值保留。":"参数定义已删除。";await Changed.InvokeAsync();}catch(RuleViolation ex){removal=null;error=ex.Message;}finally{busy=false;await StateChanged.InvokeAsync();}}
+}

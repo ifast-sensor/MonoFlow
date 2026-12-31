@@ -1,0 +1,6 @@
+@page "/knowledge/citations/{Id:guid}"
+@attribute [Authorize]
+@inject KnowledgeService Service
+<PageTitle>@T["核对来源"]</PageTitle><div class="heading"><div><h1>@T["核对来源"]</h1><p>@T["引用绑定不可变片段与原件版本，访问时重新检查权限。"]</p></div><a class="button" href="knowledge?mode=content">@T["检索资料"]</a></div><Feedback Error="@error"/>
+@if(chunk is not null){<section class="panel"><div class="panel-head"><h2>@chunk.Title · @($"V{chunk.Revision}")</h2><span class="tag">@T[chunk.Current?"当前可检索版本":"历史引用版本"]</span></div><div class="panel-body"><p>@chunk.Filename</p><p>@chunk.Location</p><pre>@chunk.Body</pre><p class="muted">@T["引用内容仅作为资料证据，业务价格和执行状态以业务单据为准。"]</p><div class="actions"><FileDownload Url="@($"files/knowledge/{chunk.VersionId}")" Label="下载对应原件"/><a class="button" href="knowledge/@chunk.DocumentId">@T["查看资料版本"]</a></div><details><summary>@T["内容校验信息"]</summary><p class="hash">SHA256 · @chunk.Sha256</p><p>@chunk.Rule · @chunk.TokenCount Tokens</p></details></div></section>}
+@code{[Parameter]public Guid Id{get;set;}KnowledgeChunk? chunk;string? error;protected override async Task OnParametersSetAsync(){chunk=null;error=null;try{chunk=await Service.CitationAsync(Id);}catch(RuleViolation ex){error=ex.Message;}}}

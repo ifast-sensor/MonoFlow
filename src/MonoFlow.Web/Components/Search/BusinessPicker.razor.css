@@ -1,0 +1,3 @@
+.picker-tools input{flex:1 1 230px;min-width:0;max-width:480px}.picker-options{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}.picker-options .button{white-space:normal;text-align:left}.picker-tools .text-link{padding:6px 0}@media(max-width:600px){.picker-tools input{flex-basis:100%;max-width:none}.picker-tools .button{flex:1}}
+
+.picker-options .button{display:flex;flex-direction:column;gap:5px;min-width:180px}.picker-options small{color:var(--muted);font-size:12px}

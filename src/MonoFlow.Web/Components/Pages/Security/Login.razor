@@ -1,0 +1,111 @@
+@page "/login"
+@layout BlankLayout
+@implements IAsyncDisposable
+@inject NavigationManager Navigation
+@inject IJSRuntime JS
+@inject WebAssetVersions AssetVersions
+
+<PageTitle>@T["登录"] | @T.Brand</PageTitle>
+<div class="login-language"><LanguageLinks/></div>
+<div class="login" @ref="host">
+    <div class="login-story">
+        <div class="login-brand"><span class="mark" aria-hidden="true">@T.Display.Branding.Initial</span><div class="login-brand-copy"><h1>@T.Brand</h1><p class="login-brand-subtitle">@T.Subtitle</p></div></div>
+        <section class="login-scenarios" aria-label="@T.Format("{0}的主要业务场景",T.Brand)" aria-roledescription="@T["轮播"]" data-carousel>
+            <div class="scenario-slides">
+                @for (var i = 0; i < Scenes.Length; i++)
+                {
+                    var scene = Scenes[i];
+                    <div class="scenario-slide" data-slide="@i" role="group" aria-roledescription="@T["场景"]" aria-label="@($"{i + 1} / {Scenes.Length} · {T[scene.Label]}")">
+                        <p class="scenario-kicker"><span aria-hidden="true">0@(i + 1)</span> @T[scene.Category]</p>
+                        <h2>@T[scene.Title]</h2>
+                        <p class="scenario-description">@T[scene.Description]</p>
+                        <div class="scenario-visual" aria-label="@T["业务流程示意"]">
+                            @switch (i)
+                            {
+                                case 0:
+                                    <div class="demo-head"><span class="demo-icon" aria-hidden="true">≡</span><strong>@T["报价准备"]</strong><span class="demo-badge">@T["待核对"]</span></div>
+                                    <div class="demo-line"><span>@T["产品与 SKU"]</span><span class="demo-bar wide"></span></div>
+                                    <div class="demo-line"><span>@T["数量与配置"]</span><span class="demo-bar"></span></div>
+                                    <div class="demo-line"><span>@T["价格与税率"]</span><span class="demo-bar medium"></span></div>
+                                    <div class="demo-foot"><span class="demo-check" aria-hidden="true">✓</span>@T["小易准备，你核对后确认保存"]</div>
+                                    break;
+                                case 1:
+                                    <div class="demo-head"><span class="demo-icon" aria-hidden="true">↗</span><strong>@T["从成交到履约"]</strong><span class="demo-badge">@T["有据可查"]</span></div>
+                                    <div class="demo-flow"><div><span aria-hidden="true">01</span><b>@T["报价"]</b></div><i aria-hidden="true">→</i><div class="current"><span aria-hidden="true">02</span><b>@T["订单"]</b></div><i aria-hidden="true">→</i><div><span aria-hidden="true">03</span><b>@T["合同"]</b></div></div>
+                                    <div class="demo-foot">@T["支持直接建单，按需准备合同"]</div>
+                                    break;
+                                case 2:
+                                    <div class="demo-head"><span class="demo-icon" aria-hidden="true">▤</span><strong>@T["订单交付进度"]</strong><span class="demo-badge">@T["分批交付"]</span></div>
+                                    <div class="demo-delivery"><div><span class="delivery-dot done"></span><b>@T["第一批"]</b><span>@T["已签收"]</span></div><div><span class="delivery-dot current"></span><b>@T["第二批"]</b><span>@T["已发货"]</span></div><div><span class="delivery-dot"></span><b>@T["第三批"]</b><span>@T["待发货"]</span></div></div>
+                                    <div class="demo-foot">@T["已发、待发与签收，进度清楚"]</div>
+                                    break;
+                                case 3:
+                                    <div class="demo-head"><span class="demo-icon" aria-hidden="true">✦</span><strong>@T["和小易一起办业务"]</strong><span class="demo-badge">@T["协作"]</span></div>
+                                    <div class="demo-chat">@T["帮我查一下产品资料，准备一份报价。"]</div>
+                                    <div class="demo-response"><span aria-hidden="true">✦</span><div><b>@T["资料与报价，放在同一条回复里"]</b><div class="demo-chips"><span>@T["参考来源"]</span><span>@T["报价提案"]</span></div></div></div>
+                                    break;
+                            }
+                        </div>
+                    </div>
+                }
+            </div>
+            <div class="scenario-controls">
+                <div class="scenario-picker" role="group" aria-label="@T["切换业务场景"]">
+                    @for (var i = 0; i < Scenes.Length; i++)
+                    {
+                        <button type="button" data-scene="@i"><span class="picker-dot" aria-hidden="true"></span>@T[Scenes[i].Label]</button>
+                    }
+                </div>
+                <button type="button" class="scenario-rotation" data-rotation>
+                    <span class="rotation-pause"><span aria-hidden="true">Ⅱ</span> @T["暂停轮换"]</span>
+                    <span class="rotation-play"><span aria-hidden="true">▷</span> @T["开始轮换"]</span>
+                </button>
+            </div>
+            <span class="scenario-announcement" aria-live="polite" aria-atomic="true" data-announcement></span>
+        </section>
+    </div>
+    <div class="login-card">
+        <h1>@T["欢迎回来"]</h1><p class="muted">@T["登录你的业务工作台"]</p>
+        @if (Navigation.Uri.Contains("failed=1"))
+        {
+            <div role="alert" class="error">@T["账号或密码不正确，账号已停用或暂时锁定。"]</div>
+        }
+        <form action="/auth/login" method="post" data-enhance="false">
+            <input type="hidden" name="returnUrl" value="@SessionLifetime.LocalReturnUrl(ReturnUrl)"/>
+            <AntiforgeryToken/>
+            <label>@T["登录账号"]<input name="login" autocomplete="username" required maxlength="60"/></label>
+            <label>@T["密码"]<input name="password" type="password" autocomplete="current-password" required maxlength="128"/></label>
+            <label class="login-remember"><input name="remember" type="checkbox" value="true"/>@T["记住登录状态（30 天）"]</label>
+            <button class="button primary" type="submit">@T["登录"]</button>
+        </form>
+        <div class="login-mobile"><PageLinkQr Label="手机访问" Description="微信扫码，在手机打开" TargetPath="@ReturnUrl" Login="true" Inline="true"/></div>
+        <small class="muted login-copyright">@T.Footer</small>
+    </div>
+</div>
+
+@code {
+    [SupplyParameterFromQuery(Name="returnUrl")] public string? ReturnUrl {get;set;}
+    ElementReference host;
+    IJSObjectReference? module;
+    static readonly Scene[] Scenes = [
+        new("报价", "询价与报价", "客户需求明确，报价更高效", "查产品、理配置，让小易协助准备报价草稿。"),
+        new("订单", "订单与合同", "从报价到订单，持续跟进", "报价转订单或直接建单，集中管理条款与合同。"),
+        new("交付", "发货与签收", "分批发货，掌握交付进度", "查看每批发货与签收，及时跟进交付进度。"),
+        new("协作", "协作与资料", "共享业务信息，团队更默契", "围绕客户和订单讨论，直接查看资料与草稿。")
+    ];
+    sealed record Scene(string Label, string Category, string Title, string Description);
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        await T.InitializeAsync(false);
+        module = await JS.InvokeAsync<IJSObjectReference>("import", "./" + AssetVersions.For("login-carousel.js"));
+        await module.InvokeVoidAsync("initialize", host);
+    }
+    public async ValueTask DisposeAsync()
+    {
+        base.Dispose();
+        if (module is null) return;
+        try { await module.InvokeVoidAsync("dispose", host); await module.DisposeAsync(); }
+        catch (JSDisconnectedException) { }
+    }
+}

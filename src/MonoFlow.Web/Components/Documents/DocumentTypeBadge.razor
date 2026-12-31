@@ -1,0 +1,6 @@
+@if(DocumentTypeUi.Kind(Kind).Length>0){<span class="@Css" title="@T[DocumentTypeUi.TitleKey(Kind)]">@T[DocumentTypeUi.LabelKey(Kind)]</span>}
+@code{
+ [Parameter,EditorRequired]public string Kind{get;set;}="";
+ [Parameter]public bool Compact{get;set;}
+ string Css=>"doc-type "+DocumentTypeUi.Css(Kind)+(Compact?" compact":"");
+}

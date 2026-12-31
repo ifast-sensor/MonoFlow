@@ -1,0 +1,21 @@
+@implements IAsyncDisposable
+@inject CircuitUser CurrentUser
+@inject SessionStatus Status
+@inject NavigationManager Navigation
+@inject IJSRuntime JS
+<div @ref="host" class="session-guard" data-session-id="@sessionId">
+ <form hidden><AntiforgeryToken/></form>
+ <dialog aria-labelledby="session-ended-title">
+  <h2 id="session-ended-title">@T["需要重新登录"]</h2>
+  <p>@T[Status.Failure is {} code?SessionErrors.Message(code):"当前登录已到期或失效，请重新登录。"]</p>
+  <p class="muted">@T["重新登录后可返回当前页面。未确认的操作不会自动提交。"]</p>
+  <a class="button primary" href="@SessionLifetime.LoginUrl("/"+Navigation.ToBaseRelativePath(Navigation.Uri))" data-enhance-nav="false">@T["重新登录"]</a>
+ </dialog>
+</div>
+@code {
+ ElementReference host;Guid sessionId;bool ready,disposed;
+ protected override async Task OnInitializedAsync(){Status.Changed+=Changed;try{sessionId=(await CurrentUser.SnapshotAsync()).SessionId;}catch(RuleViolation ex)when(SessionErrors.Is(ex)){Status.Reject(ex);}}
+ protected override async Task OnAfterRenderAsync(bool firstRender){if(!firstRender)return;try{await JS.InvokeVoidAsync("monoSession.start",host);ready=true;if(Status.Failure is not null)await JS.InvokeVoidAsync("monoSession.expired",host);}catch(JSDisconnectedException){}}
+ async void Changed(){if(disposed)return;try{await InvokeAsync(async()=>{StateHasChanged();if(ready)await JS.InvokeVoidAsync("monoSession.expired",host);});}catch(JSDisconnectedException){}catch(ObjectDisposedException){}}
+ public async ValueTask DisposeAsync(){disposed=true;Status.Changed-=Changed;try{if(ready)await JS.InvokeVoidAsync("monoSession.stop",host);}catch(JSDisconnectedException){}catch(TaskCanceledException){}}
+}

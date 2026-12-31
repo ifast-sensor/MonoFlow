@@ -1,0 +1,6 @@
+.message-actions{display:flex;align-items:center;gap:4px;min-height:32px;color:var(--ui-ink,#597580)}.message-actions button,.message-actions a{display:grid;place-items:center;flex:0 0 32px;width:32px;height:32px;padding:7px;border:0;border-radius:6px;background:transparent;color:inherit;cursor:pointer;text-decoration:none}.message-actions button:hover:not(:disabled),.message-actions a:hover{color:var(--ui-accent,#168080);background:var(--ui-accent-soft,#edf5f4)}.message-actions button:disabled{color:var(--ui-muted,#91a3ab);opacity:1;cursor:not-allowed}.message-actions button:focus-visible,.message-actions a:focus-visible{outline:2px solid var(--ui-focus-ring,#167e7f);outline-offset:2px}.message-actions svg{display:block;flex:none;width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}.action-feedback{min-width:0;min-height:20px;font-size:12px;line-height:20px;margin-left:4px}
+
+.message-actions.align-end{justify-content:flex-end}.align-end .action-feedback{order:-1;margin-left:0;margin-right:4px}.action-feedback:empty{display:none}
+@media(pointer:coarse){.message-actions button,.message-actions a{flex-basis:40px;width:40px;height:40px;padding:11px}}
+
+.message-actions .delete-action:hover:not(:disabled){color:var(--ui-danger,#b43c3c);background:var(--ui-danger-soft,#fbeeee)}

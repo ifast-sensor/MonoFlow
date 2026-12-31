@@ -1,0 +1,33 @@
+@* Static markup stays available when the circuit is disconnected. The document language selects its translation. *@
+<dialog id="components-reconnect-modal" aria-labelledby="reconnect-heading" data-nosnippet>
+    <div class="reconnect-content">
+        <h2 id="reconnect-heading">@Text("服务器连接")</h2>
+        <div class="reconnect-spinner" aria-hidden="true"></div>
+        <div role="status" aria-live="polite">
+            <p class="reconnect-maintenance">@Text("系统暂不可用，请稍后重试。恢复连接后请核对刚才的操作，避免重复提交。")</p>
+            <p class="reconnect-connecting">@Text("正在重新连接服务器…")</p>
+            <p class="reconnect-retrying">@Text("连接尚未恢复，正在自动重试…")</p>
+            <p class="reconnect-failed">@Text("暂时无法连接服务器，请检查网络后重试。")</p>
+            <p class="reconnect-rejected">@Text("连接已失效，请重新加载页面。")</p>
+            <p class="reconnect-paused">@Text("连接已暂停，点击继续连接。")</p>
+            <p class="reconnect-resume-failed">@Text("暂时无法恢复连接，请重试或重新加载页面。")</p>
+        </div>
+        <div class="reconnect-actions">
+            <button type="button" id="reconnect-retry" class="button primary reconnect-failed">@Text("重试")</button>
+            <button type="button" id="reconnect-resume" class="button primary reconnect-paused reconnect-resume-failed">@Text("继续连接")</button>
+            <button type="button" id="reconnect-reload" class="button reconnect-failed reconnect-rejected reconnect-resume-failed">@Text("重新加载")</button>
+        </div>
+    </div>
+</dialog>
+
+@code {
+    static RenderFragment Text(string key) => builder => {
+        foreach (var language in new[] { "zh-CN", "en-US" }) {
+            builder.OpenElement(0,"span");
+            builder.AddAttribute(1,"class",language=="en-US"?"reconnect-en":"reconnect-zh");
+            builder.AddAttribute(2,"lang",language);
+            builder.AddContent(3,UiText.Translate(key,language));
+            builder.CloseElement();
+        }
+    };
+}

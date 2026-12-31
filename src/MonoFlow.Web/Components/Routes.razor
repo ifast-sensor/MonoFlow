@@ -1,0 +1,8 @@
+@inject NavigationManager Navigation
+<Router AppAssembly="typeof(Program).Assembly">
+<Found Context="route"><AuthorizeRouteView RouteData="BindRoute(route)" DefaultLayout="typeof(MainLayout)"><NotAuthorized><RedirectLogin/></NotAuthorized></AuthorizeRouteView><WorkspaceRouteFocus Path="@Navigation.Uri"/></Found>
+<NotFound><LayoutView Layout="typeof(MainLayout)"><h1>@T["页面不存在"]</h1><a href="/">@T["返回工作台"]</a></LayoutView></NotFound>
+</Router>
+@code{
+ RouteData BindRoute(RouteData route)=>new(route.PageType,new Dictionary<string,object?>(route.RouteValues){[nameof(LocalizedComponentBase.WorkspaceRoute)]=Navigation.Uri});
+}

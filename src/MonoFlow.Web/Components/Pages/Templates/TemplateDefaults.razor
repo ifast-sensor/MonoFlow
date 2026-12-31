@@ -1,0 +1,11 @@
+@page "/system/template-defaults"
+@attribute [Authorize]
+@inject NavigationManager Navigation
+@code {
+ // Preserve old bookmarks without retaining a second editor for the same rules.
+ [SupplyParameterFromQuery(Name="kind")] public string? Kind { get; set; }
+ protected override void OnAfterRender(bool firstRender)
+ {
+  if(firstRender)Navigation.NavigateTo(Kind=="contract"?"/contracts/templates":Kind=="shipment"?"/shipments/templates":"/quotations/templates",replace:true);
+ }
+}

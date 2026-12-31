@@ -1,0 +1,24 @@
+**/bin/
+**/obj/
+.runtime/
+# Anchored: an unanchored artifacts/ also swallows src/**/Artifacts/ on a case-insensitive filesystem.
+/artifacts/
+.env
+**/appsettings.Local.json
+**/appsettings.Development.json
+**/appsettings.Production.json
+.DS_Store
+**/node_modules/
+
+# Runtime logs
+Logs/
+
+# Local tools, reports and scratch exports
+**/.idea/
+**/__pycache__/
+**/TestResults/
+*.pyc
+/.local/
+/tmp/
+/output/
+*.ses

@@ -1,0 +1,20 @@
+.delivery-quantity {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: .35rem;
+}
+
+.product-name {
+    max-width: 12em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.delivery-items > summary {
+    width: fit-content;
+    cursor: pointer;
+    color: var(--muted);
+    font-size: .8rem;
+}

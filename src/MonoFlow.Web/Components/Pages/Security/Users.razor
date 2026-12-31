@@ -1,0 +1,48 @@
+@page "/settings"
+@attribute [Authorize]
+@inject WorkspaceService Service
+@inject IJSRuntime JS
+<WorkspacePageTitle/><div class="heading"><h1>@T["用户与权限"]</h1><button class="button primary" disabled="@busy" @onclick="New">@T["＋ 新建用户"]</button></div><InternalTabs Busy="busy">
+<Feedback Error="@(model is null?error:null)" Success="@success" Busy="@(busy&&model is null)"/>
+<section class="panel"><form class="filters" @onsubmit="SearchUsers" @onsubmit:preventDefault><label>@T["搜索"]<input @bind="query.Search" maxlength="100"/></label><button class="button" disabled="@busy">@T["查询"]</button></form><div class="table-wrap"><table><thead><tr><th>@T["登录账号"]</th><th>@T["姓名"]</th><th>@T["用户类型"]</th><th>@T["角色"]</th><th>@T["每日模型额度"]</th><th>@T["状态"]</th><th class="right">@T["操作"]</th></tr></thead><tbody>@foreach(var u in users){<tr><td class="text-cell short-text-cell">@u.Login</td><td class="nowrap">@u.Name</td><td class="text-cell short-text-cell">@T[u.UserType=="customer"?"客户账号":"内部人员"]@if(u.CustomerId.HasValue){<small class="muted">@u.CustomerCode · @u.CustomerName</small>}</td><td class="text-cell">@string.Join("、",roles.Where(r=>u.Roles.Contains(r.Id)).Select(r=>r.Name))</td><td class="text-cell short-text-cell">@Tokens(u.DailyTokenBudget)<small class="muted">@T.Format("今日已用 {0}",Tokens(u.QuotaUsed))@if(u.QuotaResetAt is {} reset){<span> · @T.Format("{0} 已重置",reset.ToLocalTime().ToString("MM-dd HH:mm"))</span>}</small></td><td class="nowrap">@T[(u.Active?"启用":"停用")]</td><td><div class="actions"><button class="button" disabled="@busy" @onclick="()=>Edit(u)">@T["编辑"]</button> <button class="button" disabled="@(busy||u.DailyTokenBudget==0)" title="@T[u.DailyTokenBudget==0?"不限额度的账号无需重置":"把该账号今日的用量计数清零"]" @onclick="()=>ResetQuota(u)">@T["重置额度"]</button> <button class="button danger" disabled="@(busy||u.Id==currentUser)" @onclick="()=>Delete(u)">@T["删除"]</button></div></td></tr>}</tbody></table></div><ListPager Total="userPage.Total" Page="query.Page" PageSize="query.PageSize" Busy="busy" PageChanged="UsersPage" PageSizeChanged="UsersSize"/></section>
+@if(model is not null){<EditDrawer Title="@(model.Version==0?"新建用户":"编辑用户")" Busy="busy" HasUnsavedChanges="()=>Fingerprint()!=baseline" Closed="()=>model=null" FormId="user-editor" SaveLabel="保存用户"><ChildContent><Feedback Error="@error"/><EditForm id="user-editor" @key="model.Id" Model="model" OnSubmit="Save" FormName="user"><fieldset disabled="@busy"><div class="form-grid"><label>@T["登录账号"]<input @bind="model.Login" disabled="@(model.Version!=0)" @bind:event="oninput"/></label><label>@T["姓名"]<input @bind="model.Name" @bind:event="oninput"/></label><label>@T["电话"]<input @bind="model.Phone" maxlength="50" @bind:event="oninput"/></label><label>@T["邮箱"]<input @bind="model.Email" maxlength="160" @bind:event="oninput"/></label><label>@T[(model.Version==0?"登录密码（至少 12 位）":"重置密码（留空不修改）")]<input type="password" autocomplete="new-password" @bind="model.Password" maxlength="128" @bind:event="oninput"/></label><label>@T["用户类型"]<select @bind="model.UserType" @bind:after="TypeChanged"><option value="internal">@T["内部人员"]</option><option value="customer">@T["客户账号"]</option></select></label><label>@T["每日模型额度（tokens）"]<input type="number" min="0" max="1000000000" step="100000" @bind="model.DailyTokenBudget" @bind:event="oninput"/><small class="muted">@T["0 表示不限；按北京时间 0 点自动重置，与角色权限无关。"]</small></label><label class="check"><InputCheckbox @bind-Value="model.Active"/>@T["启用账号"]</label></div>@if(model.UserType=="customer"){<div class="customer-account-binding"><h3>@T["关联客户"]</h3>@if(model.CustomerId.HasValue){<div class="actions"><strong>@customerLabel</strong><button type="button" class="button" @onclick="()=>choosingCustomer=!choosingCustomer">@T["更换关联客户"]</button></div>}@if(!model.CustomerId.HasValue||choosingCustomer){<BusinessPicker @key="model.Id" LoadItems="LoadCustomerOptions" Selected="CustomerPicked"/>}<p class="muted">@T["客户账号须关联客户档案并授予资料查看权限，仅可查阅已向该客户发布的资料。"]</p></div>}<h3>@T["分配角色"]</h3><div class="role-picks">@foreach(var r in roles){<label class="check"><input type="checkbox" checked="@model.Roles.Contains(r.Id)" @onchange="e=>Toggle(r.Id,(bool)e.Value!)"/>@r.Name</label>}</div><p class="muted">@T["角色决定功能与数据范围。保存后，后续服务端操作使用最新授权。"]</p></fieldset></EditForm></ChildContent></EditDrawer>}
+</InternalTabs>
+@code{
+ ListQuery query=new();PageResult<UserSummary> userPage=new([],0,1,20);
+ async Task LoadUsers(){userPage=await Service.UsersPageAsync(query);query.Page=userPage.Page;users=userPage.Items;}
+ Task SearchUsers(){query.Page=1;return RefreshUsers();}
+ Task UsersPage(int page){query.Page=page;return RefreshUsers();}
+ Task UsersSize(int size){query.PageSize=size;return SearchUsers();}
+ async Task RefreshUsers(){if(busy)return;busy=true;error=null;try{await LoadUsers();}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}}
+IReadOnlyList<UserSummary> users=[];IReadOnlyList<RoleInfo> roles=[];UserEdit? model;string? error,success;bool busy,choosingCustomer;string customerLabel="";Guid currentUser;string baseline="";string Fingerprint()=>System.Text.Json.JsonSerializer.Serialize(model);
+protected override async Task OnInitializedAsync(){busy=true;try{currentUser=(await Service.MeAsync()).Id;await LoadUsers();StateHasChanged();roles=await Service.RolesAsync();}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}}
+void New(){model=new(){DailyTokenBudget=ModelQuotaDefaults.Internal};choosingCustomer=false;customerLabel="";error=success=null;baseline=Fingerprint();}
+void Edit(UserSummary u){model=new(){Id=u.Id,Login=u.Login,Name=u.Name,Phone=u.Phone,Email=u.Email,Active=u.Active,Version=u.Version,Roles=u.Roles.ToArray(),UserType=u.UserType,CustomerId=u.CustomerId,DailyTokenBudget=u.DailyTokenBudget};customerLabel=u.CustomerCode+" · "+u.CustomerName;choosingCustomer=false;error=success=null;baseline=Fingerprint();}
+void TypeChanged(){if(model?.UserType=="internal"){model.CustomerId=null;customerLabel="";choosingCustomer=false;}if(model?.Version==0)model.DailyTokenBudget=ModelQuotaDefaults.ForUserType(model.UserType);error=null;}
+string Tokens(long value)=>value==0?T["不限"]:value>=10_000?$"{value/10_000m:0.#} 万":value.ToString("N0");
+async Task ResetQuota(UserSummary user)
+{
+ if(busy)return;
+ busy=true;error=success=null;
+ try{
+  if(!await JS.InvokeAsync<bool>("confirm",T.Format("重置“{0}”今天的模型额度用量？已消耗的 tokens 记录保留，只把今日计数清零。",user.Name)))return;
+  await Service.ResetUserQuotaAsync(user.Id);
+  await LoadUsers();success="当日额度已重置";
+ }catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}
+}
+void CustomerPicked(PickerItem item){if(model is null)return;model.CustomerId=item.Id;customerLabel=item.Code+" · "+item.Name;choosingCustomer=false;error=null;}
+async Task<PageResult<PickerItem>> LoadCustomerOptions(ListQuery query){var page=await Service.CustomerAccountOptionsAsync(query);return new(page.Items.Select(c=>new PickerItem(c.Id,c.Code,c.Name)).ToArray(),page.Total,page.Page,page.PageSize);}
+void Toggle(Guid id,bool value){if(model is null)return;model.Roles=value?model.Roles.Append(id).Distinct().ToArray():model.Roles.Where(x=>x!=id).ToArray();}
+async Task Save(){if(model is null||busy)return;busy=true;error=success=null;try{await Service.SaveUserAsync(model);model=null;await LoadUsers();success="用户已保存";}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}}
+async Task Delete(UserSummary user)
+{
+ if(busy)return;
+ busy=true;error=success=null;
+ try{
+  if(!await JS.InvokeAsync<bool>("confirm",T.Format("删除用户“{0}”？该账号将无法登录，历史单据与操作记录保留。删除后不能恢复。",user.Name)))return;
+  await Service.DeleteUserAsync(user.Id,user.Version);
+  if(model?.Id==user.Id)model=null;
+  await LoadUsers();success="用户已删除";
+ }catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}
+}
+}

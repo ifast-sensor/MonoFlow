@@ -1,0 +1,13 @@
+@using System.Text.Json
+@if(data is not null){<section class="panel proposal-card agent-proposal-card"><div class="panel-head"><h3>@T[Proposal.Operation=="import"?"产品资料入库":"生成产品文档"]</h3><span class="tag">@T[AgentProposalPresentation.State(Proposal,"已入库")]</span></div><div class="panel-body">
+ <p><strong>@data.Title</strong> → @data.ProductName <small class="muted">@data.ProductCode</small></p><p>@data.Filename · @((data.Size/1024m).ToString("0.0")) KB · <strong>@T[KnowledgeUi.Visibility(data.Visibility)]</strong></p>
+ @if(data.Content is not null){<div class="agent-answer">@((MarkupString)AgentAnswerMarkdown.Render(data.Content))</div>}
+ <KnowledgeOriginView Origin="data.Origin" UnavailableSources="Proposal.UnavailableSources"/>
+ @if(ShowControls&&AgentProposalPresentation.CanReview(Proposal)){<AgentReviewControls ApprovalReady="Proposal.ApprovalReady" ReviewKey="@(Proposal.Id+"/"+Proposal.Hash)" Busy="Busy" ReviewText='@T["我已核对内容、来源、关联产品和可见范围"]' ConfirmText='@T["确认入库并关联"]' Confirmed="Confirmed" Cancelled="Cancelled"/>}
+ else if(ShowControls&&Proposal.State=="confirmed"&&!Proposal.ResultUnavailable){<p>@T["已保存并关联产品，正文解析与索引在后台进行。"]</p><a class="button" href="knowledge/@Proposal.ResultId">@T["查看资料 →"]</a>}
+ </div></section>}
+@code{
+ [Parameter,EditorRequired]public AgentProposal Proposal{get;set;}=null!;[Parameter]public bool Busy{get;set;}[Parameter]public bool ShowControls{get;set;}=true;[Parameter]public EventCallback Confirmed{get;set;}[Parameter]public EventCallback Cancelled{get;set;}
+ KnowledgePublicationPreview? data;
+ protected override void OnParametersSet(){data=JsonSerializer.Deserialize<KnowledgePublicationPreview>(Proposal.PreviewJson);}
+}

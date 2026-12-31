@@ -1,0 +1,17 @@
+<div class="table-wrap sales-lines @(Amounts?"sales-lines-priced":"")"><table><colgroup><col class="sales-line-identity-column"/><col/><col/>@if(Amounts){<col/>@if(HasDiscount){<col/>}<col/><col/>}</colgroup><thead><tr><th>@T["产品 / SKU"]</th><th class="right">@T["数量"]</th><th>@T["交期"]</th>@if(Amounts){<th class="right">@T["含税单价"]</th>@if(HasDiscount){<th class="right">@T["减免 %"]</th>}<th class="right">@T["税率 %"]</th><th class="right">@T["含税金额"]</th>}</tr></thead><tbody>
+@foreach(var l in Document.Lines){<tr>
+ <td class="text-cell"><SpecificationSummary ProductName="@l.ProductName" ProductCode="@l.ProductCode" GroupName="@l.GroupName" Description="@l.Description" Json="@l.SpecificationJson" DetailContent="@(Amounts&&PricingCalculator.HasRecordedPrice(l)?PriceDetails(l):null)"/>@if(l.Kind==ProductKinds.Service){<small>@T["服务"]</small>}</td>
+ <td class="right nowrap">@BusinessNumberFormatter.Quantity(l.Quantity) @T[l.Unit]</td>
+ <td class="nowrap">@(l.DeliveryDate?.ToString("yyyy-MM-dd")??T["待约定"])</td>
+ @if(Amounts){<td class="right nowrap">@(PricingCalculator.HasRecordedPrice(l)&&l.InclusiveUnitPrice.HasValue?T.Price(l.InclusiveUnitPrice):T["未记录"])</td>@if(HasDiscount){<td class="right nowrap">@Percent(l.DiscountPercent)</td>}<td class="right nowrap">@Percent(l.TaxRate)</td><td class="right nowrap">@SalesUi.Money(l.Gross)@if(l.AllocatedDiscount>0){<small>@T["整单优惠分摊"] @SalesUi.Money(l.AllocatedDiscount)</small>}</td>}
+</tr>}
+</tbody></table></div>
+@if(Amounts&&ShowTotals&&Document.Lines.All(l=>l.Gross.HasValue&&PricingCalculator.HasRecordedPrice(l))){<div class="total"><div>@if(Document.OriginalGross>Document.Gross){<div class="row"><span>@T["优惠前含税总额"]</span><strong>@SalesUi.Money(Document.OriginalGross)</strong></div><div class="row"><span>@T["整单优惠"]</span><strong>@SalesUi.Money(Document.OriginalGross-Document.Gross)</strong></div>}<div class="row"><span>@T["未税 / 税额"]</span><strong>@SalesUi.Money(Document.Net) / @SalesUi.Money(Document.Tax)</strong></div><div class="row grand"><span>@T["含税合计"] / CNY</span><strong>@SalesUi.Money(Document.Gross)</strong></div></div></div>}
+@code{
+ [Parameter,EditorRequired]public SalesDocument Document{get;set;}=new();
+ [Parameter]public bool Amounts{get;set;}
+ [Parameter]public bool ShowTotals{get;set;}=true;
+ bool HasDiscount=>Document.Lines.Any(l=>l.DiscountPercent is >0 or <0);
+ static string Percent(decimal? value)=>value.HasValue?BusinessNumberFormatter.Quantity(value.Value)+"%":"—";
+ RenderFragment PriceDetails(SalesLine line)=>@<div><small>@T["未税单价"] @T.Price(line.UnitPrice)</small><small>@T[line.PriceSource=="sku"?"规格价格":line.PriceSource=="tier"?"阶梯价":"手动定价"] · @T.Format("价格版本 {0}",line.PriceRevision)</small></div>;
+}

@@ -1,0 +1,42 @@
+@inherits WorkspaceListComponentBase<AuditTabQuery>
+@page "/settings/audit"
+@attribute [Authorize]
+@inject WorkspaceService Service
+@inject IJSRuntime JS
+<WorkspacePageTitle/>
+<div class="heading"><div><h1>@T["用户与权限"]</h1><p>@T["查看操作留痕与安全摘要"]</p></div></div><InternalTabs Busy="busy">
+<Feedback Error="@error" Success="@success" Busy="busy"/>
+<section class="panel"><div class="panel-head"><h2>@T["审计查询"]</h2><div class="actions"><button class="button" @onclick="Load" disabled="@busy">@T["刷新"]</button><button class="button" @onclick="Export" disabled="@busy">@T["导出当前页安全摘要"]</button></div></div>
+<form class="filters" @onsubmit="Search" @onsubmit:preventDefault><label>@T["操作代码、人员或单号"]<input @bind="query.Search" @bind:event="oninput" maxlength="100"/></label><label class="check"><input type="checkbox" @bind="query.MaintenanceOnly"/>@T["仅运维操作"]</label><label>@T["开始日期"]<DateInput @bind-Value="from"/></label><label>@T["结束日期"]<DateInput @bind-Value="to"/></label><button class="button primary" disabled="@busy">@T["查询"]</button></form>
+<div class="panel-body"><p class="muted">@T["显示操作、人员、时间、记录标识及状态或关系变化。正文请到业务页面查看，历史日志原文保留。"]</p></div>
+<div class="table-wrap"><table><thead><tr><th>@T["时间"]</th><th>@T["操作人"]</th><th>@T["操作"]</th><th>@T["记录标识"]</th><th>@T["安全摘要"]</th></tr></thead><tbody>@foreach(var row in result.Items){<tr><td class="nowrap">@TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(row.At,DateTimeKind.Utc),TimeZoneInfo.FindSystemTimeZoneById("Asia/Shanghai")).ToString("yyyy-MM-dd HH:mm:ss")</td><td>@row.Actor</td><td>@T[row.SpecialDelete?AuditSummaries.SpecialDeletionLabel(row.Action):AuditSummaries.Label(row.Action)]<small class="muted"> · @row.Action</small></td><td>@if(row.DocumentNumber is not null){<span>@row.DocumentNumber</span>}<small>@row.ResourceId</small></td><td class="text-cell">@if(row.LegacyDetails){<span class="tag">@T["历史摘要"]</span>}@if(row.SpecialDelete){<span>@T["删除前状态"] · @T[row.Action=="loan.delete"?LoanUi.State(row.PreviousStatus??""):row.Action=="shipment.delete"?Shipment.StatusLabel(row.PreviousStatus??""):SalesUi.State(row.PreviousStatus??"")]</span>@if(row.DeletionReason is not null){<div class="preserve-lines">@T["删除说明"] · @row.DeletionReason</div>}}else{<span class="preserve-lines">@Display(row)</span>}</td></tr>}</tbody></table></div>
+@if(!busy&&error is null&&result.Items.Count==0){<EmptyState Title="暂无审计记录"/>}
+<ListPager Total="result.Total" Page="result.Page" PageSize="result.PageSize" Busy="busy" PageChanged="Go" PageSizeChanged="Size"/>
+</section>
+@if(canCleanup){<section class="panel"><div class="panel-head"><h2>@T["清理过期审计日志"]</h2></div><div class="panel-body">
+<div class="form-row"><label>@T["保留最近天数"] <input type="number" min="30" max="3650" @bind="retainDays" @bind:after="ResetPreview" disabled="@busy"/></label><button class="button" disabled="@busy" @onclick="PreviewCleanup">@T["预览清理范围"]</button></div>
+@if(cleanupPreview is not null){<p>@T.Format("将清理 {0} 之前的 {1} 条审计日志。清理记录本身保留，不影响业务单据。",TimeZoneInfo.ConvertTimeFromUtc(cleanupPreview.Cutoff,TimeZoneInfo.FindSystemTimeZoneById("Asia/Shanghai")).ToString("yyyy-MM-dd"),cleanupPreview.Rows)</p><button class="button danger" disabled="@(busy||cleanupPreview.Rows==0)" @onclick="Cleanup">@T["确认清理"]</button>}
+</div></section>}
+</InternalTabs>
+@code{
+ string Display(AuditEntry row){var value=row.Details;try{using var json=System.Text.Json.JsonDocument.Parse(value);var root=json.RootElement;if(row.Action.StartsWith("maintenance.files.")&&root.TryGetProperty("files",out var fileCount)&&root.TryGetProperty("bytes",out var fileBytes))return T.Format("{0} · 文件数 {1} · 容量 {2} MiB",T[AuditSummaries.Label(row.Action)],fileCount.GetInt64(),(fileBytes.GetInt64()/1048576d).ToString("N1"));if(row.Action=="audit.cleanup"&&root.TryGetProperty("retainDays",out var days)&&root.TryGetProperty("removed",out var removed)&&root.TryGetProperty("cutoff",out var cutoff))return T.Format("保留最近 {0} 天，已清理 {1} 之前的 {2} 条日志",days.GetInt32(),TimeZoneInfo.ConvertTimeFromUtc(cutoff.GetDateTime(),TimeZoneInfo.FindSystemTimeZoneById("Asia/Shanghai")).ToString("yyyy-MM-dd"),removed.GetInt64());if(root.ValueKind==System.Text.Json.JsonValueKind.Object&&root.EnumerateObject().Count()==1&&root.TryGetProperty("summary",out var text)&&text.ValueKind==System.Text.Json.JsonValueKind.String)return T[text.GetString()!];}catch(System.Text.Json.JsonException){}return value;}
+ DateOnly? from{get=>query.From;set=>query.From=value;}DateOnly? to{get=>query.To;set=>query.To=value;}PageResult<AuditEntry> result=new([],0,1,20);string? error,success;bool busy,canCleanup;int retainDays=365;AuditRetentionPreview? cleanupPreview;
+ Task Search(){query.Page=1;return Load();}Task Go(int page){query.Page=page;return Load();}Task Size(int size){query.PageSize=size;return Search();}
+ async Task Export(){if(busy)return;busy=true;error=null;try{var fresh=await Service.AuditPageAsync(query,from,to);await JS.InvokeVoidAsync("monoAuditExport",System.Text.Json.JsonSerializer.Serialize(new{scope="current page; authorized safe summaries only",fresh.Page,fresh.PageSize,fresh.Total,rows=fresh.Items}));}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}}
+ [SupplyParameterFromQuery(Name="maintenance")] public bool Maintenance{get;set;}
+ protected override async Task OnInitializedAsync(){await Load();if(Maintenance&&!query.MaintenanceOnly){query.MaintenanceOnly=true;query.Page=1;await Load();}}
+ async Task Load(){if(busy)return;busy=true;error=null;try{var actor=await Service.MeAsync();canCleanup=actor.Has("system.audit")&&actor.Has("system.maintenance");RestoreList(actor,"access:audit");result=await Service.AuditPageAsync(query,from,to);query.Page=result.Page;}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}}
+
+ void ResetPreview(){cleanupPreview=null;success=null;}
+ async Task PreviewCleanup(){if(busy)return;busy=true;error=success=null;cleanupPreview=null;try{cleanupPreview=await Service.PreviewAuditCleanupAsync(retainDays);}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}}
+ async Task Cleanup()
+ {
+  if(busy||cleanupPreview is null)return;busy=true;error=success=null;
+  try{
+   var preview=cleanupPreview;
+   if(!await JS.InvokeAsync<bool>("confirm",T.Format("确认永久清理 {0} 条过期审计日志？此操作无法撤销。",preview.Rows)))return;
+   var count=await Service.CleanupAuditAsync(preview);cleanupPreview=null;success=T.Format("已清理 {0} 条审计日志",count);
+   result=await Service.AuditPageAsync(query,from,to);query.Page=result.Page;
+  }catch(RuleViolation ex){cleanupPreview=null;error=ex.Message;}finally{busy=false;}
+ }
+}

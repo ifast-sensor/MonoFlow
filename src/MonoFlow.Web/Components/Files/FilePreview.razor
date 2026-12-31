@@ -1,0 +1,61 @@
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+<div class="actions preview-actions">
+ @if(Paged&&!fullLayout){
+  <button type="button" class="button" disabled="@(loading||page<=1)" @onclick="()=>ChangePage(page-1)">@T["上一页"]</button>
+  <span role="status">@T.Format(Format=="pdf"?"第 {0} / {1} 页":"第 {0} / {1} 段",page,total>0?total:"—")</span>
+  <button type="button" class="button" disabled="@(loading||total==0||page>=total)" @onclick="()=>ChangePage(page+1)">@T["下一页"]</button>
+ }
+ @if(IsOffice||Format=="pdf"){<button type="button" class="button" disabled="@printing" @onclick="ChangeLayout">@T[fullLayout?"按需预览":"完整预览与打印"]</button>}
+ @if(IsOffice&&fullLayout){<button class="button primary" disabled="@(!ready||printing)" @onclick="Print">@T["打印"]</button>}
+ @Actions
+ <button class="button" disabled="@(loading||printing)" @onclick="Reload">@T["重新加载预览"]</button>
+</div>
+@if(IsOffice){<p class="muted">@T[fullLayout?"按 Word / Excel 原文件近似展示；字体、分页及复杂对象可能与 Office 不同，正式排版请下载原文件核对。":"按内容分段加载，不代表打印分页；查看图片、完整排版或打印时请打开完整预览。"]</p>}
+<Feedback Error="@error" Busy="loading" BusyText="正在加载预览…"/>
+<div class="@(IsOffice&&fullLayout?"office-preview":"paged-file-preview")" hidden="@(Format=="image"||Format=="pdf"&&fullLayout)" @ref="host" aria-label="@T["预览原件"]"></div>
+@if(Format=="pdf"&&fullLayout){var request=generation;<iframe @key="request" class="pdf-preview" src="@nativeUrl" title="@T["预览原件"]" @onload="()=>Loaded(request)" @onerror="()=>Loaded(request,true)"></iframe>}
+else if(Format=="image"){var request=generation;<div class="file-image-preview"><ImagePreview @key="request" Source="@nativeUrl" Alt="@T["预览原件"]" Loaded="()=>Loaded(request)" Failed="()=>Loaded(request,true)"/></div>}
+@code {
+ [Parameter,EditorRequired]public string Url{get;set;}="";
+ [Parameter,EditorRequired]public string Format{get;set;}="";
+ [Parameter]public RenderFragment? Actions{get;set;}
+ [Parameter]public EventCallback BeforePrint{get;set;}
+ bool IsOffice=>Format is "docx" or "xlsx";
+ bool Paged=>IsOffice||Format is "pdf" or "markdown" or "text";
+ sealed record PreviewPage(int Total,string Kind);
+ ElementReference host;string nativeUrl="";string? source,error;bool loading,ready,printing,pending,disposed,fullLayout;long generation;int page=1,total;
+ protected override void OnParametersSet(){var next=$"{Format}:{Url}";if(source!=next){source=next;fullLayout=false;Reload();}}
+ void Reload(){page=1;total=0;Request();}
+ void ChangePage(int value){page=value;Request();}
+ void ChangeLayout(){fullLayout=!fullLayout;Reload();}
+ void Request(){++generation;loading=!(Format=="pdf"&&fullLayout);ready=false;error=null;pending=true;var inline=Format=="pdf"&&!Url.Contains("preview=true")?"preview=true&":"";nativeUrl=$"{Url}{(Url.Contains('?')?'&':'?')}{inline}previewVersion={Guid.NewGuid():N}";}
+ void Loaded(long request,bool failed=false){if(disposed||request!=generation)return;loading=false;if(failed)error=T["预览失败，可重新加载或下载原文件查看。"];}
+ protected override async Task OnAfterRenderAsync(bool firstRender)
+ {
+  if(!pending||disposed)return;pending=false;var request=generation;var format=Format;var url=Url;var part=page;var full=fullLayout;
+  try
+  {
+   if(!Paged){await JS.InvokeVoidAsync("monoTemplatePreview.clear",host);return;}
+   if(full&&format=="pdf")await JS.InvokeVoidAsync("monoTemplatePreview.clear",host);
+   else if(full&&IsOffice){var rendered=await JS.InvokeAsync<bool>("monoTemplatePreview."+format,host,url);if(!disposed&&request==generation){ready=rendered;if(!rendered)error=T["预览失败，可重新加载或下载原文件查看。"];}}
+   else{
+    var result=await JS.InvokeAsync<PreviewPage?>("monoTemplatePreview.part",host,url,part);
+    if(!disposed&&request==generation&&result is not null)total=result.Total;
+   }
+  }
+  catch(JSDisconnectedException){return;}
+  catch(JSException){if(!disposed&&request==generation)error=T["预览失败，可重新加载或下载原文件查看。"];}
+  if(!disposed&&request==generation){loading=false;StateHasChanged();}
+ }
+ async Task Print()
+ {
+  if(!ready||printing)return;printing=true;error=null;var request=generation;
+  try{await BeforePrint.InvokeAsync();if(!disposed&&request==generation)await JS.InvokeVoidAsync("monoTemplatePreview.print",host);}
+  catch(JSDisconnectedException){}
+  catch(RuleViolation ex){if(!disposed&&request==generation)error=ex.Message;}
+  catch(JSException){if(!disposed&&request==generation)error=T["打印未能打开，请下载原文件打印。"];}
+  finally{printing=false;}
+ }
+ public async ValueTask DisposeAsync(){disposed=true;++generation;Dispose();try{await JS.InvokeVoidAsync("monoTemplatePreview.clear",host);}catch(JSDisconnectedException){}catch(JSException){}}
+}

@@ -1,0 +1,39 @@
+@using System.Text.Json
+@{ var action=AgentProposalPresentation.Action(Proposal); }
+<section class="proposal-result @DocumentTypeUi.Css(Proposal.Operation=="convert"?"order":Proposal.Kind)">
+ <details><summary><span>@T[State] · @T[action]</span>@if(Proposal.ResultNumber.Length>0){<span>@Proposal.ResultNumber</span>}@if(Proposal.ConfirmationSource=="direct"){<span class="tag">@T["直接执行"]</span>}@if(Proposal.ConfirmationSource=="automatic"){<span class="tag">@T["自动处理"]</span>}<small>@T[action!="新增销售规格"&&AgentProposalPresentation.IsChange(Proposal)?"查看变更":"查看明细"]</small></summary>
+  <AgentProposalCard Proposal="Proposal" Busy="true" ShowControls="false"/>
+ </details>
+ @if(Proposal.State=="confirmed"){<div class="actions">@foreach(var link in Links()){<a class="text-link" href="@link.Url">@T["查看结果"] · @link.Number ↗</a>}</div>}
+ @if(Rechecked.HasDelegate&&Proposal.State=="pending"&&!Proposal.IsOpenForReview()){<div class="actions"><span class="muted">@T["提案已过期，重新核对后再确认。"]</span><button class="button" disabled="@Busy" @onclick="()=>Rechecked.InvokeAsync()">@T["重新核对"]</button></div>}
+</section>
+@code{
+ [Parameter,EditorRequired]public AgentProposal Proposal{get;set;}=null!;
+ [Parameter]public bool Busy{get;set;}
+ [Parameter]public EventCallback Rechecked{get;set;}
+ string State=>AgentProposalPresentation.State(Proposal,"已执行");
+ static string Kind(string kind)=>AgentProposalPresentation.Kind(kind);
+ IEnumerable<(string Url,string Number)> Links()
+ {
+  var results=Proposal.Operation=="batch"?(JsonSerializer.Deserialize<AgentOperationsPlan>(Proposal.PreviewJson)?.Steps??[]).Select(s=>(Proposal:s.Proposal,Id:Target(s.Proposal))):new[]{(Proposal,Id:Target(Proposal))};
+  foreach(var item in results.DistinctBy(r=>(r.Proposal.Operation=="convert"?"order":r.Proposal.Kind,r.Id))){
+   if(item.Proposal.ResultUnavailable||item.Id is not Guid id||id==Guid.Empty)continue;
+   var kind=item.Proposal.Operation=="convert"?"order":item.Proposal.Kind;
+   if(kind is "workitem" or "delivery" || item.Proposal.Operation=="share"){yield return(AgentCollaborationPresentation.Url(item.Proposal),T["协作与任务"]);continue;}
+   if(kind=="customer_activity"){yield return("/customers/"+JsonSerializer.Deserialize<CustomerActivityDraft>(item.Proposal.PayloadJson)!.CustomerId+"/activities",T["沟通记录"]);continue;}
+   if(kind is "pdf" or "word" or "excel"){yield return("/files/conversation/"+id,item.Proposal.ResultNumber);continue;}
+   if(kind=="file"){var d=JsonSerializer.Deserialize<FileRenameDraft>(item.Proposal.PayloadJson)!;yield return(d.Source=="conversation"?"/files/conversation/"+d.Id:"/knowledge/"+d.DocumentId,d.Name);continue;}
+   if(kind=="template"){var data=JsonSerializer.Deserialize<AgentMaintenancePreview>(item.Proposal.PreviewJson)!;yield return(AgentService.TemplateReviewUrl(data.After.GetProperty("kind").GetString()!,id),data.Name);continue;}
+   var route=kind switch{"automation"=>"scheduled-tasks","product_alias"=>"products/aliases","quotation"=>"quotations","order"=>"orders","contract"=>"contracts","shipment"=>"shipments","loan"=>"loans","customer"=>"customers","product"=>"products","knowledge"=>"knowledge","product_brand"=>"products/brands","category"=>"products/categories","signing_party"=>"system/signing-parties",_=>null};
+   if(route is not null)yield return(kind=="product_alias"?AgentAliasPresentation.Url(item.Proposal):"/"+route+(kind is "automation" or "product_alias" or "category" or "product_brand" or "signing_party"?"":"/"+id)+(kind=="product"&&item.Proposal.Operation is "specifications" or "prices" or "specification_delete"?"/specifications":""),item.Proposal.ResultNumber.Length>0?item.Proposal.ResultNumber:T[Kind(kind)]);
+  }
+ }
+ // An attachment proposal saves the attachment row as its result; the document it was filed under is the
+ // payload's id, and linking the attachment id lands on "合同不存在或不可访问".
+ static Guid? Target(AgentProposal p)=>p.Operation switch{
+  "attachment"=>JsonSerializer.Deserialize<JsonElement>(p.PayloadJson).GetProperty("Id").GetGuid(),
+  "comment" or "attachment_replace" or "attachment_cleanup" or "attachment_receipt"=>JsonSerializer.Deserialize<AgentMaintenancePreview>(p.PreviewJson)?.Id,
+  "attachment_remove"=>null, // 删除回执的结果是附件 id，不能用作单据链接。
+  _=>p.ResultId
+ };
+}

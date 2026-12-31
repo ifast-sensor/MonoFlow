@@ -1,0 +1,27 @@
+@if(!View.HasEarlier&&(knowledge.Count>0||documents.Count>0))
+{
+ <details class="historical-references">
+  <summary>@T["历史参考"]</summary>
+  <p class="muted">@T["旧记录保留的参考，未关联到具体回复。"]</p>
+  <div class="actions">
+   @foreach(var reference in knowledge){@if(View.Turns.Any(t=>t.UnavailableSources.Contains("knowledge/"+reference.ChunkId))){<span class="muted">@reference.Title · @($"V{reference.Revision}") · @reference.Location · @T["来源已失效"]</span>}else{<a class="text-link" href="knowledge/citations/@reference.ChunkId">@reference.Title · @($"V{reference.Revision}") · @reference.Location ↗</a>}}
+   @foreach(var reference in documents){<a class="text-link" href="@(Route(reference.Kind)+"/"+reference.Id)">@reference.Number ↗</a>}
+  </div>
+ </details>
+}
+@code{
+ [Parameter,EditorRequired]public AgentConversationView View{get;set;}=null!;
+ IReadOnlyList<KnowledgeReference> knowledge=[];
+ IReadOnlyList<AgentDocumentReference> documents=[];
+ protected override void OnParametersSet()
+ {
+  // A page of events cannot establish that an accumulated reference is unbound.
+  knowledge=[];documents=[];
+  if(View.HasEarlier)return;
+  var citedKnowledge=View.Events.SelectMany(e=>e.Knowledge).Select(k=>k.ChunkId).ToHashSet();
+  var citedDocuments=View.Events.SelectMany(e=>e.Documents).Select(d=>(d.Kind,d.Id)).ToHashSet();
+  knowledge=View.Knowledge.Where(k=>!citedKnowledge.Contains(k.ChunkId)).DistinctBy(k=>k.ChunkId).ToArray();
+  documents=View.Documents.Where(d=>!citedDocuments.Contains((d.Kind,d.Id))).DistinctBy(d=>(d.Kind,d.Id)).ToArray();
+ }
+ static string Route(string kind)=>kind switch{"quotation"=>"quotations","order"=>"orders","contract"=>"contracts","shipment"=>"shipments",_=>throw new InvalidOperationException()};
+}

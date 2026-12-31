@@ -1,0 +1,53 @@
+@inject CollaborationService Service
+<Feedback Error="@error"/>
+@if(Historical)
+{
+    <section class="panel"><div class="panel-body"><p class="muted">@T["当前查看历史版本；协作和任务请在当前版本中办理。"]</p>
+    @if(CurrentRequested.HasDelegate){<button type="button" class="button" @onclick="CurrentRequested">@T["查看当前版本的协作与任务"]</button>}
+    else{<a class="button" href="@(Target.Url+"?section=activity")">@T["查看当前版本的协作与任务"]</a>}
+    </div></section>
+    <DocumentFlowHistory Target="@(FlowTarget??new DocumentFlowTarget(Target.Kind,Target.Id))" Version="Version"/>
+}
+else if(info is not null)
+{
+    <DocumentCollaborationPanel Info="info" Changed="Reload"/>
+    <DocumentFlowHistory Target="@(FlowTarget??new DocumentFlowTarget(Target.Kind,Target.Id))" Version="info.Document.Version"/>
+    var amounts=info.Actor.Can(Target.Kind+".amount.read",info.Document.Access);
+    @if(amounts)
+    {
+        <DocumentComments Target="Target"/>
+        <FoldPanel Title="@T["交接记录"]" Facts="@HistoryFacts"><div class="panel-body">@foreach(var h in info.History){<p><strong>@h.Name</strong> · @h.CreatedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm")</p><p class="preserve-lines">@h.Reason</p>}@if(info.History.Count==0){<EmptyState Title="暂无变更记录"/>}</div></FoldPanel>
+    }
+}
+@code {
+    [Parameter, EditorRequired] public BusinessTarget Target { get; set; } = default!;
+    [Parameter] public DocumentFlowTarget? FlowTarget {get;set;}
+    [Parameter] public long Version { get; set; }
+    [Parameter] public EventCallback Changed { get; set; }
+    [Parameter] public bool Historical { get; set; }
+    [Parameter] public EventCallback CurrentRequested { get; set; }
+    CollaborationInfo? info;
+    BusinessTarget? loaded;
+    long loadedVersion;
+    long request;
+    string? error;
+    string Owner=>info!.People.FirstOrDefault(p=>p.Id==info.Document.Access.OwnerId)?.Name??"";
+    string Partners=>string.Join("、",info!.People.Where(p=>info.Document.Access.BusinessUsers?.Contains(p.Id)==true).Select(p=>p.Name));
+    string HistoryFacts{get{var last=info!.History.FirstOrDefault();return string.Join(" · ",new[]{T.Format("{0} 次变更",info.History.Count),last is null?null:T.Format("最近 {0} {1}",last.Name,last.CreatedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm")),T.Format("负责人 {0}",Owner),Partners.Length>0?T.Format("协作 {0}",Partners):null}.Where(s=>!string.IsNullOrWhiteSpace(s)));}}
+    async Task Reload()
+    {
+        if(Historical)return;
+        error=null;var previousVersion=info?.Document.Version;var current=++request;var target=Target;
+        try { var result=await Service.GetAsync(target);if(current!=request)return;info=result; }
+        catch(RuleViolation ex) { if(current!=request)return;info=null;error=ex.Message; }
+        if(info is null||previousVersion!=info.Document.Version)await Changed.InvokeAsync();
+    }
+    protected override async Task OnParametersSetAsync()
+    {
+        if(Historical){request++;loaded=null;info=null;error=null;return;}
+        if(loaded == Target && loadedVersion == Version) return;
+        loaded = Target; loadedVersion = Version; info = null; error = null;var current=++request;var target=Target;
+        try { var result=await Service.GetAsync(target);if(current==request)info=result; }
+        catch(RuleViolation ex) { if(current==request)error = ex.Message; }
+    }
+}

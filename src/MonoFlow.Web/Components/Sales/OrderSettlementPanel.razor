@@ -1,0 +1,46 @@
+@inject SalesService Sales
+@inject ContractService Contracts
+@inject AttachmentService Attachments
+
+@if(error is not null){<p class="error" role="alert">@error</p>}
+else if(loading){<p class="muted">@T["加载中"]</p>}
+else if(Order.Status is not ("confirmed" or "closed")){
+ <p class="muted">@T["订单确认后可登记回款与开票。"]</p>
+}else if(summary is null){
+ <p class="muted">@T["当前无权查看关联结算记录。"]</p>
+}else{
+ <div class="actions order-settlement-basis">
+  <strong>@T["结算依据"]</strong>
+  @if(contract is not null){
+   <a class="text-link" href="contracts/@contract.Id?section=payments">@T["主合同"] · @contract.Number →</a>
+   <span class="muted">@T["与合同共用同一份回款和开票记录"]</span>
+  }else{
+   <span>@T["销售订单"] · @Order.Number</span>
+  }
+  <strong>@T["结算总额"] ¥@SalesUi.Money(summary.Gross)</strong>
+ </div>
+ <ContractReceiptPanel Order="@(contract is null?Order:null)" Contract="contract!" Actor="Actor" Files="files" Disabled="Disabled" Changed="Changed"/>
+ <ContractInvoicePanel Order="@(contract is null?Order:null)" Contract="contract!" Actor="Actor" Files="files" Disabled="Disabled" Changed="Changed"/>
+}
+@code {
+ [Parameter,EditorRequired]public SalesDocument Order{get;set;}=null!;
+ [Parameter,EditorRequired]public Actor Actor{get;set;}=null!;
+ [Parameter]public bool Disabled{get;set;}
+ [Parameter]public EventCallback Changed{get;set;}
+ OrderSettlement? summary;
+ Contract? contract;
+ bool loading=true;
+ string? error;
+ IReadOnlyList<DocumentAttachment> files=[];
+ protected override async Task OnInitializedAsync(){
+  try{
+   summary=await Sales.SettlementAsync(Order.Id);
+   if(summary is null)return;
+   if(summary.ContractId is Guid id)contract=await Contracts.GetAsync(id);
+   var access=contract is null?ResourceAuthorization.For("order",Order.Access):ResourceAuthorization.For(contract);
+   if(access.Can(Actor,access.Kind+".attachment.read"))
+    files=await Attachments.ListAsync(new(access.Kind,contract?.Id??Order.Id,contract?.VersionId));
+  }catch(RuleViolation e){error=e.Message;}
+  finally{loading=false;}
+ }
+}

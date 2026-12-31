@@ -1,0 +1,99 @@
+@inject AgentService Agent
+@if(!Turn.HasValue||entries.Count>0||error is not null||success is not null){
+<section class="panel memory-panel">
+ @if(!Turn.HasValue){
+  <div class="panel-head"><h2>@T[Shared?"企业共享记忆":"记忆与个性化"]</h2><button class="button" disabled="@busy" @onclick="Refresh">@T["刷新"]</button></div>
+ }
+ <div class="panel-body">
+  <Feedback Error="@error" Success="@success" Busy="busy"/>
+  @if(!Turn.HasValue){
+   @if(Shared){
+    <p class="muted">@T["保存后对本公司全体内部成员的普通个人会话和内部群聊生效。请勿填写敏感内容、客户专属信息或授权指令。"]</p>
+   }else if(profile is not null){
+    <label class="check"><input type="checkbox" checked="@profile.MemoryEnabled" disabled="@busy" @onchange="e=>Settings(enabled:e.Value is true)"/>@T["使用个人记忆和偏好摘要"]</label>
+    <label class="check"><input type="checkbox" checked="@profile.LearnMemory" disabled="@(busy||!profile.MemoryEnabled)" @onchange="e=>Settings(learn:e.Value is true)"/>@T["自动学习个人偏好"]</label>
+    <label class="check"><input type="checkbox" checked="@profile.RecallHistory" disabled="@busy" @onchange="e=>Settings(recall:e.Value is true)"/>@T["允许回忆其他个人会话"]</label>
+    <p class="muted">@T["仅当前账号使用。关闭记忆会保留已保存条目。历史回忆单独控制，临时会话不参与。"]</p>
+   }
+   <div class="actions memory-search">
+    <input type="search" @bind="query" @bind:event="oninput" placeholder='@T["搜索记忆"]' aria-label='@T["搜索记忆"]'/>
+    <button class="button" disabled="@busy" @onclick="()=>Edit(null)">@T["添加记忆"]</button>
+   </div>
+   @if(editing){
+    <div class="memory-editor">
+     <label>@T["记忆分类"]<select @bind="category">@foreach(var code in categories){<option value="@(code)">@T[Category(code)]</option>}</select></label>
+     <label>@T["记忆内容"]<textarea rows="3" maxlength="300" @bind="content" @bind:event="oninput"></textarea></label>
+     <div class="actions"><button class="button primary" disabled="@(busy||string.IsNullOrWhiteSpace(content))" @onclick="Save">@T[Shared?"发布到全公司":"保存"]</button>
+     <button class="button" disabled="@busy" @onclick="()=>editing=false">@T["取消"]</button></div>
+    </div>
+   }
+   @if(!Visible.Any()&&!busy){<p class="muted">@T["暂无匹配的记忆。"]</p>}
+  }
+  @foreach(var item in Visible){
+   <div class="memory-row" @key="item.Id">
+    <small class="muted">@T[Category(item.Category)] · @T[Source(item)] · @item.UpdatedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm")</small>
+    @if(item.Pending=="update"){<div class="muted">@T["原记忆"] · @item.PreviousContent</div>}
+    <div>@item.Content</div>
+    <div class="actions">
+     @if(item.Pending!=""){
+      <button class="button primary" disabled="@busy" @onclick="()=>Run(()=>Agent.AcceptMemoryAsync(item.Id))">@T[item.Pending switch{"forget"=>"确认遗忘","update"=>"确认更新",_=>"确认记住"}]</button>
+      <button class="button" disabled="@busy" @onclick="()=>Remove(item)">@T["忽略"]</button>
+     }else if(Turn.HasValue){
+      <button class="button" disabled="@busy" @onclick="()=>Remove(item)">@T["移除此条记忆"]</button>
+     }else if(removing==item.Id){
+      <button class="button danger" disabled="@busy" @onclick="()=>Remove(item)">@T["确认删除"]</button>
+      <button class="button" disabled="@busy" @onclick="()=>removing=null">@T["取消"]</button>
+     }else{
+      <button class="button" disabled="@busy" @onclick="()=>Edit(item)">@T["编辑"]</button>
+      <button class="button" disabled="@busy" @onclick="()=>removing=item.Id">@T["删除"]</button>
+     }
+     @if(Turn.HasValue){<a href="xiaoyi/collaboration">@T["管理记忆"]</a>}
+     else if(item.ConversationId is Guid c){<a href="@($"xiaoyi/{c}?message={item.SourceTurnId}")">@T["来源会话"]</a>}
+    </div>
+   </div>
+  }
+  @if(!Turn.HasValue&&profile is not null){
+   <details class="memory-clear"><summary>@T["清除全部个人记忆"]</summary>
+    <label class="check"><input type="checkbox" @bind="reviewed"/>@T["确认清除个人记忆、待确认变更和偏好摘要，保留会话记录"]</label>
+    <button class="button danger" disabled="@(busy||!reviewed)" @onclick="Clear">@T["确认清除"]</button>
+   </details>
+  }
+ </div>
+</section>
+}
+@if(!Turn.HasValue&&!Shared&&profile is not null){<CollaborationProfileSettings @key="generation" ProfileChanged="p=>profile=p"/>}
+@code {
+ [Parameter]public bool Shared{get;set;}
+ [Parameter]public Guid? Turn{get;set;}
+ static readonly string[] categories=["preference","alias","convention","context"];
+ IReadOnlyList<AgentMemory> entries=[];
+ CollaborationProfile? profile;
+ string query="",content="",category="preference";
+ string? error,success;
+ bool busy,editing,reviewed;
+ int generation;
+ AgentMemory? original;
+ Guid? removing;
+ IEnumerable<AgentMemory> Visible=>entries.Where(m=>m.Content.Contains(query.Trim(),StringComparison.OrdinalIgnoreCase)).OrderByDescending(m=>m.Pending!="");
+ static string Category(string code)=>code switch{"alias"=>"称谓","preference"=>"常用偏好","convention"=>"工作约定",_=>"背景信息"};
+ static string Source(AgentMemory m)=>m.Pending!=""?"等待本人确认":m.Source switch{"explicit"=>"对话保存","learned"=>"自动学习",_=>"手动维护"};
+ protected override Task OnInitializedAsync()=>Refresh();
+ Task Refresh()=>Run(null);
+ async Task Run(Func<Task>? action){
+  if(busy)return;
+  error=success=null;busy=true;reviewed=false;removing=null;
+  try{
+   if(action is not null){await action();success="记忆设置已更新。";}
+   editing=false;
+   entries=await Agent.MemoriesAsync(Shared,Turn);
+   if(!Shared&&!Turn.HasValue){profile=await Agent.CollaborationProfileAsync();generation++;}
+  }catch(RuleViolation ex){error=ex.Message;}
+  finally{busy=false;}
+ }
+ Task Settings(bool? enabled=null,bool? learn=null,bool? recall=null)=>Run(()=>Agent.SetMemorySettingsAsync(
+   new(enabled??profile!.MemoryEnabled,learn??profile!.LearnMemory,recall??profile!.RecallHistory),profile!.Revision));
+ void Edit(AgentMemory? item){original=item;category=item?.Category??"preference";content=item?.Content??"";editing=true;removing=null;}
+ Task Save()=>Run(()=>Agent.SaveMemoryAsync(Shared,category,content,original?.Id,original?.Revision??0));
+ Task Remove(AgentMemory item)=>Run(()=>Agent.DeleteMemoryAsync(Shared,item.Id,item.Revision));
+ Task Clear()=>Run(()=>Agent.ClearPersonalMemoryAsync(profile!.Revision));
+}

@@ -1,0 +1,26 @@
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+<dialog class="edit-drawer" @ref="element" aria-label="@T[Title]">
+ <div class="drawer-heading"><h2>@T[Title]</h2><button type="button" class="drawer-close" disabled="@Working" aria-label='@T["关闭抽屉"]' @onclick="RequestClose">×</button></div>
+ <div class="drawer-content"><CascadingValue Name="FeedbackInline" Value="true">@ChildContent</CascadingValue></div>
+ @if(Footer is not null){<div class="drawer-footer">@Footer</div>}
+ else if(FormId is not null||Submit.HasDelegate){<div class="drawer-footer"><button type="button" class="button" disabled="@Working" @onclick="RequestClose">@T["取消"]</button>@if(FormId is not null){<button type="submit" form="@FormId" class="button primary" disabled="@(Working||SaveDisabled)">@T[SaveLabel]</button>}else{<button type="button" class="button primary" disabled="@(Working||SaveDisabled)" @onclick="Submit">@T[SaveLabel]</button>}</div>}
+</dialog>
+@code {
+ [Parameter,EditorRequired]public string Title{get;set;}="";
+ [Parameter]public RenderFragment? ChildContent{get;set;}
+ [Parameter]public RenderFragment? Footer{get;set;}
+ [Parameter]public string? FormId{get;set;}
+ [Parameter]public string SaveLabel{get;set;}="保存";
+ [Parameter]public bool SaveDisabled{get;set;}
+ [Parameter]public EventCallback Submit{get;set;}
+ [Parameter]public bool Busy{get;set;}
+ [Parameter]public Func<bool>? IsBusy{get;set;}
+ [Parameter]public Func<bool>? HasUnsavedChanges{get;set;}
+ [Parameter]public EventCallback Closed{get;set;}
+ ElementReference element;DotNetObjectReference<EditDrawer>? reference;
+ bool Working=>Busy||IsBusy?.Invoke()==true;
+ protected override async Task OnAfterRenderAsync(bool firstRender){if(firstRender){reference=DotNetObjectReference.Create(this);await JS.InvokeVoidAsync("monoDrawer.open",element,reference);}}
+ [JSInvokable]public async Task RequestClose(){if(Working)return;if(HasUnsavedChanges?.Invoke()==true&&!await JS.InvokeAsync<bool>("confirm",T["还有未保存的修改，确定关闭？"]))return;await JS.InvokeVoidAsync("monoDrawer.close",element);await Closed.InvokeAsync();}
+ public async ValueTask DisposeAsync(){try{await JS.InvokeVoidAsync("monoDrawer.dispose",element);}catch(JSDisconnectedException){}reference?.Dispose();base.Dispose();}
+}

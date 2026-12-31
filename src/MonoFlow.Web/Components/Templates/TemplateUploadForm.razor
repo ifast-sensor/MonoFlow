@@ -1,0 +1,12 @@
+@inject TemplateService Service
+@inject OperationNotices Notices
+<section class="panel">@if(!ExternalActions){<div class="panel-head"><h2>@T[(TemplateId.HasValue?"上传新修订":"上传模板原件")]</h2></div>}<div class="panel-body"><Feedback Error="@error" Busy="busy"/>
+<fieldset disabled="@(busy||Disabled)"><div class="form-grid"><label>@T["模板名称"]<input @bind="name" @bind:event="oninput" @bind:after="()=>StateChanged.InvokeAsync()" maxlength="80" placeholder='@T["例如：客户标准报价格式"]'/></label><label>@T["选择 Word / Excel 原件"]<InputFile @key="inputKey" OnChange="Select" accept=".docx,.xlsx" aria-label='@T["选择模板原件"]'/></label></div><p class="muted">@T["支持 DOCX / XLSX，每个最多 20 MB，可用空白模板或旧单据。原件仅向有模板整理权限的人开放。"]</p>@if(!ExternalActions){<button class="button primary" disabled="@(busy||Disabled||file is null)" @onclick="Upload">@T[(busy?"正在上传…":TemplateId.HasValue?"保存新修订":"上传并整理")]</button>}</fieldset></div></section>
+@code{
+ [Parameter]public string Kind{get;set;}="quotation";[Parameter]public Guid? TemplateId{get;set;}[Parameter]public long Version{get;set;}[Parameter]public string Name{get;set;}="";[Parameter]public bool Disabled{get;set;}[Parameter]public EventCallback<Guid> Uploaded{get;set;}
+ [Parameter]public bool ExternalActions{get;set;}[Parameter]public EventCallback StateChanged{get;set;}public bool Busy=>busy;public bool Dirty=>file is not null||name!=Name;public bool CanUpload=>file is not null&&!busy&&!Disabled;public async Task UploadAsync(){try{await Upload();}finally{StateHasChanged();}}
+ string name="";string? error;bool busy;IBrowserFile? file;Guid inputKey=Guid.NewGuid(),commandKey=Guid.NewGuid(),newId=Guid.NewGuid();long loadedVersion=-1;
+ protected override void OnParametersSet(){if(loadedVersion!=Version){name=Name;loadedVersion=Version;}}
+ async Task Select(InputFileChangeEventArgs e){file=e.File;error=null;commandKey=Guid.NewGuid();if(file.Size>20*1024*1024){error="文件不能超过 20 MB。";file=null;}await StateChanged.InvokeAsync();}
+ async Task Upload(){if(busy||Disabled||file is null)return;busy=true;error=null;StateHasChanged();await StateChanged.InvokeAsync();try{await using var stream=file.OpenReadStream(20*1024*1024);var id=await Service.UploadAsync(new(TemplateId??newId,Version,commandKey,Kind,name),file.Name,stream);file=null;inputKey=Guid.NewGuid();commandKey=Guid.NewGuid();newId=Guid.NewGuid();Notices.Show("打印模板原件已保存。");await Uploaded.InvokeAsync(id);}catch(RuleViolation ex){error=ex.Message;}catch(IOException){error="上传连接中断，请重新选择文件。";}finally{busy=false;await StateChanged.InvokeAsync();}}
+}

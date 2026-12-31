@@ -1,0 +1,19 @@
+@using System.Text.Json
+@if(data is not null){
+ <section class="panel proposal-card agent-proposal-card">
+  <div class="panel-head"><h3>@T[Proposal.Kind=="excel"?"Excel 修改":"Word 修改"]</h3><span class="tag">@T[AgentProposalPresentation.State(Proposal,"已生成文件")]</span></div>
+  <div class="panel-body">
+   <p><strong>@data.Name</strong></p><p class="muted">@T["来源"]：@data.SourceName</p>
+   <div class="table-wrap"><table><thead><tr><th>@T["位置"]</th><th>@T["操作"]</th><th>@T["原内容"]</th><th>@T["修改后"]</th></tr></thead><tbody>
+    @foreach(var change in data.Changes){<tr><td>@change.Location</td><td>@T[Label(change.Operation)]</td><td class="preserve-lines">@change.Before</td><td class="preserve-lines">@change.After</td></tr>}
+   </tbody></table></div>
+   <p class="muted">@T[Proposal.Kind=="excel"?"保存为新文件。公式将在 Excel/WPS 打开后重算，请下载后核对。":"保存为新文件。文字增减可能改变分页，请下载后核对版式。"]</p>
+  </div>
+ </section>
+}
+@code{
+ [Parameter,EditorRequired]public AgentProposal Proposal{get;set;}=null!;
+ OfficeEditPreview? data;
+ protected override void OnParametersSet()=>data=JsonSerializer.Deserialize<OfficeEditPreview>(Proposal.PreviewJson);
+ static string Label(string value)=>value switch{"set_cell"=>"设置内容","clear_cell"=>"清空内容","set_formula"=>"设置公式","insert_before"=>"在此前插入","insert_after"=>"在此后插入","delete_paragraph"=>"删除段落",_=>"替换文字"};
+}

@@ -1,0 +1,37 @@
+@page "/xiaoyi/collaboration"
+@page "/xiaoyi/groups/new"
+@page "/xiaoyi/groups/{Id:guid}/members"
+@attribute [Authorize]
+@inject AgentService Agent
+@inject NavigationManager Navigation
+<WorkspacePageTitle Title="@(creating?"新群聊":Id.HasValue?"群聊成员":"记忆与协作设置")"/>
+<div class="heading"><h1>@T[creating?"新群聊":Id.HasValue?"群聊成员":"记忆与协作设置"]</h1><a class="button" href="xiaoyi">@T["返回小易"]</a></div>
+<Feedback Error="@error" Success="@success" Busy="busy"/>
+@if(ready){
+@if(!creating&&!Id.HasValue){
+<AgentMemoryPanel/>
+<section class="panel"><div class="panel-head"><h2>@T["我的加入偏好"]</h2></div><div class="panel-body"><label>@T["同事邀请我时"]<select aria-label='@T["加入偏好"]' value="@preference.Mode" @onchange="PreferenceChanged" disabled="@busy"><option value="ask">@T["先征得我同意"]</option><option value="direct">@T["允许直接加入"]</option><option value="blocked">@T["不接受邀请"]</option></select></label><p class="muted">@T["立即生效，已有群聊保留。拒绝邀请会撤销待处理邀请，仍可主动建群。"]</p></div></section>
+<section class="panel"><div class="panel-head"><h2>@T["待处理邀请"]</h2><button class="button" @onclick="Load" disabled="@busy">@T["刷新"]</button></div><div class="panel-body">@if(preference.Invitations.Count==0){<p>@T["暂无待处理邀请。"]</p>}@foreach(var invitation in preference.Invitations){<div class="group-invitation"><h3>@invitation.Title</h3><p>@T.Format("{0} 邀请你加入；邀请有效期至 {1}",invitation.Inviter,invitation.ExpiresAt.ToLocalTime().ToString("MM-dd HH:mm"))</p><p class="muted">@T["接受后才可阅读新消息，加入前的历史不会自动共享。"]</p><div class="actions"><button class="button primary" disabled="@busy" @onclick="()=>Respond(invitation.Id,true)">@T["接受邀请"]</button><button class="button" disabled="@busy" @onclick="()=>Respond(invitation.Id,false)">@T["婉拒"]</button></div></div>}</div></section>
+}
+@if(creating||group is not null){
+@if(creating){<section class="panel"><div class="panel-body"><label>@T["群聊名称"]<input aria-label='@T["群聊名称"]' @bind="title" maxlength="80"/></label><label>@T["准备共享的说明"]<textarea aria-label='@T["共享说明"]' @bind="sharedText" maxlength="4000" rows="3"></textarea></label><p class="muted">@T["仅分享所填说明，不复制个人对话；待邀请成员加入后才能看到后续消息。"]</p></div></section>}
+@if(group is not null){<section class="panel"><div class="panel-head"><h2>@group.Conversation.Title</h2><a class="button" href="xiaoyi/@Id">@T["返回群聊"]</a></div><div class="panel-body">@foreach(var member in group.Members){<div class="actions"><span>@member.Name · @T[(member.Id==group.Conversation.OwnerId?"群主":"成员")]@(!member.Active?T["（账号停用）"]:"")</span>@if(group.ViewerId==group.Conversation.OwnerId&&member.Id!=group.ViewerId){<button class="button" disabled="@busy" @onclick="()=>Remove(member.Id)">@T.Format("移除 {0}",member.Name)</button>@if(member.Active){<button class="button" disabled="@busy" @onclick="()=>Transfer(member.Id)">@T.Format("将群主移交给 {0}",member.Name)</button>}}</div>}<p class="muted">@T["成员变化会使未执行提案失效。退出后不能继续读消息；群主须先移交或解散。"]</p>@if(group.ViewerId!=group.Conversation.OwnerId){<button class="button" disabled="@busy" @onclick="()=>Remove(group.ViewerId)">@T["退出群聊"]</button>}else{<label class="check"><input type="checkbox" @bind="closeReviewed"/>@T["确认解散群聊，保留已经保存的业务单据"]</label><button class="button danger" disabled="@(busy||!closeReviewed)" @onclick="Close">@T["解散群聊"]</button>}</div></section>}
+@if(creating||group?.ViewerId==group?.Conversation.OwnerId){<section class="panel"><div class="panel-head"><h2>@T["邀请同事"]</h2></div><div class="panel-body"><form class="actions" @onsubmit="Search" @onsubmit:preventDefault><input aria-label='@T["查找同事"]' @bind="search" maxlength="100" placeholder='@T["姓名或账号"]'/><button class="button" disabled="@busy">@T["查找"]</button></form><p class="muted">@T["最多 10 人；仅展示当前公司的启用账号。待同事接受后才成为成员。"]</p>@foreach(var person in people.Where(p=>group is null||!group.Members.Any(m=>m.Id==p.Id))){<div class="actions">@if(creating){<label class="check"><input type="checkbox" checked="@selected.Contains(person.Id)" disabled="@(busy||person.Mode=="blocked")" @onchange="e=>Select(person.Id,(bool)e.Value!)"/>@person.Name · @T[Mode(person.Mode)]</label>}else{<span>@person.Name · @T[Mode(person.Mode)]</span><button class="button" disabled="@(busy||person.Mode=="blocked")" @onclick="()=>Invite(person.Id)">@T[person.Mode=="direct"?"加入群聊":"发送邀请"]</button>}</div>}</div></section>}
+@if(creating){<section class="panel"><div class="panel-body"><p>@T.Format("已选择 {0} 位同事。",selected.Count)</p><label class="check"><input type="checkbox" @bind="sharingReviewed"/>@T["已核对成员与共享说明，知晓群聊消息对当前成员可见"]</label><button class="button primary" disabled="@(busy||!sharingReviewed)" @onclick="Create">@T["创建群聊"]</button></div></section>}
+}
+}
+@code{
+ [Parameter]public Guid? Id{get;set;}bool creating,ready,busy,sharingReviewed,closeReviewed;string? error,success;string title="",sharedText="",search="";Guid key=Guid.NewGuid();HashSet<Guid> selected=[];IReadOnlyList<ConversationPerson> people=[];ConversationPreferences preference=new("ask",[],[]);AgentConversationView? group;
+ protected override async Task OnParametersSetAsync(){creating=Navigation.ToBaseRelativePath(Navigation.Uri).StartsWith("xiaoyi/groups/new");await Load();}
+ async Task Load(){ready=false;error=null;group=null;try{preference=await Agent.PreferencesAsync();if(Id.HasValue){group=await Agent.GetAsync(Id.Value);if(group.Conversation.Kind!="group")throw new RuleViolation("这不是群聊。");}if(creating||Id.HasValue)people=await Agent.PeopleAsync(search);ready=true;}catch(RuleViolation ex){error=ex.Message;}}
+ async Task Run(Func<Task> work,string message){if(busy)return;busy=true;error=success=null;try{await work();await Load();success=message;}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}}
+ static string Mode(string mode)=>mode switch{"direct"=>"允许直接加入","blocked"=>"不接受邀请",_=>"需要本人同意"};
+ async Task PreferenceChanged(ChangeEventArgs e){await Run(()=>Agent.SetPreferenceAsync(e.Value?.ToString()??"ask"),"加入偏好已保存。");if(error is not null)preference=await Agent.PreferencesAsync();}
+ Task Search()=>Run(async()=>people=await Agent.PeopleAsync(search),"已更新同事列表。");void Select(Guid id,bool value){if(value)selected.Add(id);else selected.Remove(id);}
+ Task Respond(Guid id,bool accept)=>Run(()=>Agent.RespondInvitationAsync(id,accept),accept?"已加入群聊，可从小易列表进入。":"已婉拒邀请。");
+ async Task Create(){await Run(async()=>{var id=await Agent.CreateGroupAsync(new(key,title,selected.ToArray(),sharedText));Navigation.NavigateTo("xiaoyi/"+id);},"群聊已创建。");}
+ Task Invite(Guid user)=>Run(()=>Agent.InviteAsync(Id!.Value,user),"已按同事的偏好处理。");
+ Task Transfer(Guid user)=>Run(()=>Agent.TransferGroupAsync(Id!.Value,user),"群主已移交，旧待处理邀请已撤销。");
+ Task Remove(Guid user)=>Run(async()=>{var own=group!.ViewerId==user;await Agent.RemoveMemberAsync(Id!.Value,user);if(own)Navigation.NavigateTo("xiaoyi");},"成员已退出。");
+ Task Close()=>Run(async()=>{await Agent.CloseGroupAsync(Id!.Value);Navigation.NavigateTo("xiaoyi");},"群聊已解散。");
+}

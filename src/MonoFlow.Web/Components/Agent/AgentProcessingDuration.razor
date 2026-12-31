@@ -1,0 +1,27 @@
+@if(Duration is {} duration){<small class="assistant-duration">@(Compact?$"· {duration}":T.Format("已处理 {0}",duration))</small>}
+@code{
+ [Parameter]public IReadOnlyList<AgentTurn> Turns{get;set;}=[];
+ [Parameter]public IEnumerable<AgentProgressEvent> Events{get;set;}=[];
+ [Parameter]public bool Compact{get;set;}
+ PeriodicTimer? timer;bool disposed;
+ bool Running=>Turns.Any(t=>t.InvokeAgent&&t.State=="running"&&!Events.Any(e=>e.TurnId==t.Id&&e.Kind is "completed" or "failed"));
+ string? Duration
+ {
+  get{
+   if(AgentProcessingTime.Elapsed(Turns,Events,DateTime.UtcNow) is not {} elapsed)return null;
+   var seconds=(long)elapsed.TotalSeconds;
+   return seconds>=3600?T.Format("{0} 小时 {1} 分 {2} 秒",seconds/3600,seconds/60%60,seconds%60):seconds>=60?T.Format("{0} 分 {1} 秒",seconds/60,seconds%60):T.Format("{0} 秒",seconds);
+  }
+ }
+ protected override void OnParametersSet()
+ {
+  if(Running&&!disposed&&timer is null){timer=new(TimeSpan.FromSeconds(1));_=Tick(timer);}
+  else if(!Running){timer?.Dispose();timer=null;}
+ }
+ async Task Tick(PeriodicTimer clock)
+ {
+  try{while(await clock.WaitForNextTickAsync()){if(disposed)break;await InvokeAsync(()=>{if(!disposed)StateHasChanged();});}}
+  catch(ObjectDisposedException){}
+ }
+ public override void Dispose(){disposed=true;timer?.Dispose();timer=null;base.Dispose();}
+}

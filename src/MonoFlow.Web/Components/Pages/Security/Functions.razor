@@ -1,0 +1,8 @@
+@page "/settings/functions"
+@attribute [Authorize]
+@inject WorkspaceService Service
+<WorkspacePageTitle/><div class="heading"><h1>@T["用户与权限"]</h1></div><InternalTabs>
+<Feedback Error="@error"/>
+@if(allowed){<section class="panel"><div class="panel-head"><h2>@T["当前版本功能目录"]</h2><span class="muted">@T["系统内置 · 只读"]</span></div><div class="panel-body"><PermissionGroups/></div></section>}
+</InternalTabs>
+@code{bool allowed;string? error;protected override async Task OnInitializedAsync(){try{var a=await Service.MeAsync();a.Require("system.role");allowed=true;}catch(RuleViolation ex){error=ex.Message;}}}

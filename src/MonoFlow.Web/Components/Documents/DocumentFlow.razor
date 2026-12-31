@@ -1,0 +1,63 @@
+@inject DocumentFlowService Flows
+@inject DocumentActionService BusinessActions
+@if(error is not null){<Feedback Error="@error"/>}
+@if(view is not null || Target is null){
+<DocumentProgress State="@(view is null ? State : DocumentProgressState.FromFlow(view,State))" Historical="Historical"><HeaderActions>
+@if(view?.Events.Count>0){<button type="button" class="text-link" @onclick="OpenHistory">@T["办理记录"] · @view.Events.Count</button>}
+</HeaderActions><Actions>
+@if(!Historical&&ShowActions){
+    <DocumentActions Disabled="@(busy||Disabled)" HasSecondary="@(HasSecondary||OtherActions.Any())"><Primary>
+        @Actions
+        @if(PreferredAction is {} first){<button class="button primary" disabled="@(busy||Disabled)" @onclick="()=>Select(first)">@T[first.Label]</button>}
+    </Primary><Secondary>
+        @foreach(var item in OtherActions){<button class="button" disabled="@(busy||Disabled)" @onclick="()=>Select(item)">@T[item.Label]</button>}
+        @Secondary
+    </Secondary></DocumentActions>
+}
+</Actions></DocumentProgress>
+@if(view is not null && !Historical && ShowActions){
+    @foreach(var reason in view.BlockedActions.Select(a=>a.Reason).Distinct()){<p class="muted">@T[reason]</p>}
+}
+
+}
+@if(historyOpen&&view is not null){<DocumentActionDialog Title="阶段办理记录" Closed="()=>historyOpen=false"><DocumentFlowHistory View="view"/></DocumentActionDialog>}
+@if(selected is not null){<DocumentActionDialog Title="@selected.Label" Error="@actionError" Busy="busy" Closed="Close">
+<p><strong>@T[selected.FromLabel]</strong> → <strong>@T[selected.ToLabel]</strong></p><p>@T[selected.Effect]</p>
+@if(selected.RequiredFields.Contains("note")){<label>@T["办理说明"]<textarea aria-label='@T["办理说明"]' @bind="note" @bind:after="Invalidate" maxlength="1000"/></label>}
+@if(selected.RequiredFields.Contains("date")){<label>@T["实际业务日期"]<DateInput aria-label='@T["实际业务日期"]' @bind-Value="date" @bind-Value:after="Invalidate" max="@BusinessDate.Today.ToString("yyyy-MM-dd")"/></label>}
+@if(selected.RequiredFields.Contains("fileId")){<label>@T["依据附件"]<select aria-label='@T["依据附件"]' @bind="fileId" @bind:after="Invalidate"><option value="@Guid.Empty">@T["请选择当前版本附件"]</option>@foreach(var file in materials.Files){<option value="@file.Id">@file.Name</option>}</select></label>}
+@if(selected.RequiredFields.Contains("quantities")){<div class="table-wrap"><table><thead><tr><th>@T["产品"]</th><th>@T["可办理数量"]</th><th>@T["本次数量"]</th></tr></thead><tbody>@foreach(var line in materials.Lines){<tr><td class="text-cell">@line.Code · @line.Name</td><td>@line.Available @T[line.Unit]</td><td><input type="number" min="0" max="@line.Available" step="@QuantityRules.Step(line.Unit)" aria-label="@line.Code" @bind="quantities[line.Id]" @bind:after="Invalidate"/></td></tr>}</tbody></table></div>}
+@if(selected.RequiredFields.Contains("checked")){<label class="check"><input type="checkbox" @bind="checkedImpact" @bind:after="Invalidate"/>@T["已核对本次操作的实际业务影响"]</label>}
+@if(preview is not null){<div class="action-guidance" role="status"><strong>@T["核对完成，尚未执行"]</strong><p>@T[preview.Effect]</p></div>}
+<div class="actions"><button class="button" disabled="@busy" @onclick="Close">@T["取消"]</button>@if(preview is null){<button class="button primary" disabled="@busy" @onclick="PreviewAction">@T["核对操作"]</button>}else{<button class="button primary" disabled="@busy" @onclick="ExecuteAction">@T["确认执行"]</button>}</div>
+</DocumentActionDialog>}
+@code {
+    [Parameter,EditorRequired] public DocumentProgressState State{get;set;}=null!;
+    [Parameter] public DocumentFlowTarget? Target{get;set;}
+    [Parameter] public long Version{get;set;}
+    [Parameter] public bool Historical{get;set;}
+    [Parameter] public bool Disabled{get;set;}
+    [Parameter] public bool ShowActions{get;set;}=true;
+    [Parameter] public RenderFragment? Secondary{get;set;}
+    [Parameter] public bool HasSecondary{get;set;}
+    [Parameter] public RenderFragment? Actions{get;set;}
+    [Parameter] public EventCallback Changed{get;set;}
+    [Parameter] public EventCallback<DocumentFlowAvailableAction> BusinessActionSelected{get;set;}
+    [Parameter] public EventCallback<bool> EditableChanged{get;set;}
+    [Parameter] public EventCallback<bool> CompletedChanged{get;set;}
+    [Parameter] public EventCallback HistoryRequested{get;set;}
+    bool historyOpen;
+    async Task OpenHistory(){if(HistoryRequested.HasDelegate)await HistoryRequested.InvokeAsync();else historyOpen=true;}
+    [Parameter] public string HandledActions{get;set;}="";
+    DocumentFlowView? view;DocumentFlowAvailableAction? selected;DocumentActionMaterials materials=new([],[]);DocumentActionPreview? preview;
+    string? error,actionError;string note="";DateOnly? date;Guid fileId,key;bool busy,checkedImpact;Dictionary<Guid,decimal> quantities=[];string loaded="";
+    DocumentFlowAvailableAction? PreferredAction=>view?.Actions.FirstOrDefault(a=>a.Suggested);
+    IEnumerable<DocumentFlowAvailableAction> OtherActions=>view?.Actions.Where(a=>a.Key!=PreferredAction?.Key)??[];
+    protected override async Task OnParametersSetAsync(){var stamp=$"{Target}/{Version}/{Historical}";if(stamp==loaded)return;loaded=stamp;view=null;error=null;selected=null;historyOpen=false;if(Target is null)return;try{view=await Flows.GetForDocumentAsync(Target);var stage=view.Definition.Stages.Single(s=>s.Key==view.Instance.Stage);await EditableChanged.InvokeAsync(!Historical&&stage.Editable);await CompletedChanged.InvokeAsync(stage.Terminal);}catch(RuleViolation ex){error=ex.Message;}}
+    async Task Select(DocumentFlowAvailableAction action){if(Disabled||busy)return;if(HandledActions.Split(',').Contains(action.Code)&&BusinessActionSelected.HasDelegate){await BusinessActionSelected.InvokeAsync(action);return;}busy=true;actionError=null;try{materials=await BusinessActions.GetMaterialsAsync(Target!,action.Key);selected=action;note="";date=null;fileId=Guid.Empty;checkedImpact=false;key=Guid.NewGuid();quantities=materials.Lines.ToDictionary(l=>l.Id,l=>0m);preview=null;}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}}
+    void Invalidate()=>preview=null;
+    void Close(){if(busy)return;selected=null;actionError=null;preview=null;}
+    DocumentActionCommand Command()=>new(Target!.Kind,Target.Id,Version,key,selected!.Key,note,date,fileId==Guid.Empty?null:fileId){DefinitionId=selected.DefinitionId,FlowVersion=selected.FlowVersion,Checked=checkedImpact,Quantities=quantities.Where(p=>p.Value>0).ToDictionary()};
+    async Task PreviewAction(){if(busy||Disabled)return;busy=true;actionError=null;try{preview=await BusinessActions.PreviewAsync(Command());}catch(RuleViolation ex){actionError=ex.Message;}finally{busy=false;}}
+    async Task ExecuteAction(){if(busy||Disabled||preview is null)return;busy=true;actionError=null;try{await BusinessActions.ExecuteAsync(Command());selected=null;preview=null;loaded="";await Changed.InvokeAsync();if(Target is not null)view=await Flows.GetForDocumentAsync(Target);}catch(RuleViolation ex){actionError=ex.Message;}finally{busy=false;}}
+}

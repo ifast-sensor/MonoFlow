@@ -1,0 +1,40 @@
+@inject AgentService Agent
+<section class="panel personal-profile" aria-label='@T["个人使用偏好摘要"]'>
+    <div class="panel-head"><h2>@T["个人使用偏好摘要"]</h2><button class="button" disabled="@busy" @onclick="Load">@T["刷新偏好摘要"]</button></div>
+    <div class="panel-body">
+        <Feedback Error="@error" Success="@success" Busy="busy"/>
+        @if(profile is not null)
+        {
+            <label class="check"><input type="checkbox" aria-label='@T["自动学习并使用个人协作偏好"]' checked="@profile.Enabled" disabled="@busy" @onchange="EnabledChanged"/>@T["自动学习并使用个人协作偏好"]</label>
+            <p class="muted">@T["小易从个人对话归纳表达、协作和交付偏好，保存在当前账号。首次有效对话后生成，每三轮更新；不学习群聊。"]</p>
+            <p class="muted">@T["摘要只调整协作方式，不改变业务事实、权限、本轮要求或确认方式。"]</p>
+            @if(!profile.MemoryEnabled||!profile.LearnMemory){<p class="profile-paused">@T["摘要学习受上方个人记忆和自动学习开关控制。"]</p>}
+            else if(!profile.Enabled){<p class="profile-paused">@T["学习和使用已暂停，摘要保留；开启后从新对话继续学习。"]</p>}
+            @if(profile.Projection is { } projection)
+            {
+                <dl class="profile-fields">
+                    <div><dt>@T["表达方式"]</dt><dd>@projection.CommunicationStyle</dd></div>
+                    <div><dt>@T["协作节奏"]</dt><dd>@projection.WorkflowPreference</dd></div>
+                    <div><dt>@T["证据与验证"]</dt><dd>@projection.EvidenceExpectation</dd></div>
+                    <div><dt>@T["交付偏好"]</dt><dd>@projection.DeliverablePreference</dd></div>
+                    <div><dt>@T["技术背景"]</dt><dd>@projection.TechnicalContext</dd></div>
+                </dl>
+                <p class="muted">@T.Format("摘要更新于 {0}；已观察 {1} 轮有效对话。",profile.GeneratedAt?.ToLocalTime().ToString("yyyy-MM-dd HH:mm"),profile.ObservedTurnCount)</p>
+            }
+            else{<p class="empty-profile">@T["暂无个人摘要。完成个人对话后自动生成，稍后刷新查看。"]</p>}
+            @if(profile.Summary.Length>0||profile.ObservedTurnCount>0)
+            {
+                <div class="profile-clear"><label class="check"><input type="checkbox" @bind="clearReviewed" disabled="@busy"/>@T["确认清除当前摘要，后续仅从新的有效对话重新学习"]</label><button class="button danger" disabled="@(busy||!clearReviewed)" @onclick="Clear">@T["清除个人偏好摘要"]</button></div>
+            }
+        }
+    </div>
+</section>
+@code {
+    [Parameter]public EventCallback<CollaborationProfile> ProfileChanged{get;set;}
+    CollaborationProfile? profile;bool busy,clearReviewed;string? error,success;
+    protected override Task OnInitializedAsync()=>Load();
+    async Task Load(){if(busy)return;busy=true;error=null;clearReviewed=false;try{profile=await Agent.CollaborationProfileAsync();}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}}
+    async Task Change(Func<Task> action,string message){if(busy)return;busy=true;error=success=null;clearReviewed=false;try{await action();profile=await Agent.CollaborationProfileAsync();await ProfileChanged.InvokeAsync(profile);success=message;}catch(RuleViolation ex){error=ex.Message;profile=await Agent.CollaborationProfileAsync();}finally{busy=false;}}
+    Task EnabledChanged(ChangeEventArgs e){var enabled=e.Value is true;return Change(()=>Agent.SetCollaborationProfileEnabledAsync(enabled,profile!.Revision),enabled?"个人协作偏好自动学习已开启。":"个人协作偏好学习和使用已暂停。");}
+    Task Clear()=>Change(()=>Agent.ClearCollaborationProfileAsync(profile!.Revision),"个人偏好摘要已清除，未处理的学习任务已取消。");
+}

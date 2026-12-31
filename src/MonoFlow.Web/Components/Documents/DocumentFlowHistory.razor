@@ -1,0 +1,24 @@
+@inject DocumentFlowService Flows
+<Feedback Error="@error"/>
+@if(Current is {} flow){
+    <section class="panel flow-history"><div class="panel-head"><h2>@T["阶段办理记录"]</h2><small>@flow.Events.Count</small></div>
+        <div class="table-wrap"><table><thead><tr><th>@T["时间"]</th><th>@T["办理人"]</th><th>@T["操作"]</th><th>@T["阶段"]</th><th>@T["说明"]</th></tr></thead>
+        <tbody>@foreach(var item in flow.Events){<tr><td class="nowrap">@item.At.ToLocalTime().ToString("yyyy-MM-dd HH:mm")</td><td class="nowrap">@item.Actor</td><td class="nowrap">@T[item.Label]</td><td class="text-cell">@T[flow.Definition.StageLabel(flow.Definition.Stages.Single(s=>s.Key==item.From))] → @T[flow.Definition.StageLabel(flow.Definition.Stages.Single(s=>s.Key==item.To))]</td><td class="preserve-lines text-cell">@T[item.Note]</td></tr>}</tbody></table></div>
+        @if(flow.Events.Count==0){<EmptyState Title="暂无变更记录"/>}
+    </section>
+}
+@code {
+    [Parameter] public DocumentFlowTarget? Target {get;set;}
+    [Parameter] public long Version {get;set;}
+    [Parameter] public DocumentFlowView? View {get;set;}
+    DocumentFlowView? loadedView;
+    DocumentFlowView? Current=>View??loadedView;
+    string? error;
+    (DocumentFlowTarget?,long)? loaded;
+    protected override async Task OnParametersSetAsync()
+    {
+        if(View is not null||Target is null||loaded==(Target,Version))return;
+        loaded=(Target,Version);loadedView=null;error=null;
+        try{loadedView=await Flows.GetForDocumentAsync(Target);}catch(RuleViolation ex){error=ex.Message;}
+    }
+}

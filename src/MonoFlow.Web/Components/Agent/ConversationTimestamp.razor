@@ -1,0 +1,20 @@
+@if (At != default)
+{
+    <button type="button" class="chat-timestamp" aria-pressed="@(expanded ? "true" : "false")"
+            title="@FullLabel" aria-label="@FullLabel" @onclick="Toggle">
+        <time datetime="@ConversationTimeDisplay.Utc(At).ToString("O")">@DisplayLabel(expanded)</time>
+    </button>
+}
+
+@code {
+    [Parameter] public DateTime At { get; set; }
+    [Parameter] public string? Label { get; set; }
+    private bool expanded;
+    private string FullLabel => DisplayLabel(true);
+    private string DisplayLabel(bool exact)
+    {
+        var time = ConversationTimeDisplay.Local(At).ToString(exact ? "yyyy-MM-dd HH:mm:ss" : "HH:mm");
+        return Label is null ? time : $"{T[Label]} {time}";
+    }
+    private void Toggle() => expanded = !expanded;
+}

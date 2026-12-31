@@ -1,0 +1,76 @@
+@inject BusinessInboxService Service
+@inject NavigationManager Navigation
+@inject ILogger<GlobalInbox> Logger
+
+<div class="global-inbox">
+    <button type="button" class="inbox-trigger" aria-label='@T["待办"]' aria-expanded="@(opened==true)" @onclick="()=>Open(true)">
+        <Icon Name="order"/><span class="inbox-caption">@T["待办"]</span>
+        @if(preview is not null){<span class="inbox-count">@Count(preview.Tasks.Total)</span>}
+    </button>
+    <button type="button" class="inbox-trigger" aria-label='@T["通知"]' aria-expanded="@(opened==false)" @onclick="()=>Open(false)">
+        <Icon Name="bell"/><span class="inbox-caption">@T["通知"]</span>
+        @if(preview is not null){<span class="inbox-count @(preview.Notifications.Total>0?"unread":"")">@Count(preview.Notifications.Total)</span>}
+    </button>
+</div>
+@if(opened is bool tasks)
+{
+    <EditDrawer Title='@(tasks?"待办":"通知")' Closed="Close">
+        <ChildContent>
+            <div class="actions"><p class="muted inbox-intro">@T[tasks?"进入关联单据办理，待办随处理结果更新。":"查看与你有关的业务和协作通知。"]</p><button type="button" class="button" disabled="@busy" @onclick="Load">@T["刷新"]</button></div>
+            <Feedback Error="@error" Busy="busy"/>
+            @if(preview is not null)
+            {
+                var page=tasks?preview.Tasks:preview.Notifications;
+                <div class="inbox-preview-list">
+                    @foreach(var entry in page.Items)
+                    {
+                        <article class="inbox-preview-item" @key="entry.Source+entry.Id">
+                            <a href="@entry.Url" class="inbox-item-link"><strong>@(string.IsNullOrEmpty(entry.Title)?T[InboxPresentation.Label(entry)]:entry.Title)</strong><span>@entry.Number</span></a>
+                            <div class="inbox-item-meta"><span>@T[InboxPresentation.Source(entry)]</span>
+                                @if(entry.DueDate is { } due){<span class="@(due<BusinessDate.Today?"error-text":"")">@due.ToString("yyyy-MM-dd") @(due<BusinessDate.Today?T["已逾期"]:"")</span>}
+                                @if(!tasks){<button type="button" class="text-link" disabled="@busy" @onclick="()=>Read(entry)">@T["标为已读"]</button>}
+                            </div>
+                        </article>
+                    }
+                </div>
+                @if(page.Total==0&&error is null){<EmptyState Title='@(tasks?"当前没有待处理事项":"暂无新通知。")'/>}
+            }
+        </ChildContent>
+        <Footer><a class="button primary" href="@(tasks?"/tasks":"/notifications")">@T["查看全部"]</a></Footer>
+    </EditDrawer>
+}
+
+@code {
+    InboxPreview? preview;bool? opened;bool busy,disposed;string? error;
+    readonly CancellationTokenSource stop=new();
+    protected override async Task OnInitializedAsync(){Navigation.LocationChanged+=LocationChanged;Service.Changed+=InboxChanged;await Load();}
+    protected override Task OnAfterRenderAsync(bool firstRender){if(firstRender)_=RefreshPeriodically();return Task.CompletedTask;}
+    static string Count(long count)=>count>99?"99+":count.ToString();
+    async Task Open(bool tasks){opened=tasks;await Load();}
+    Task Close(){opened=null;return Task.CompletedTask;}
+    async Task Load()
+    {
+        if(busy||disposed)return;busy=true;error=null;
+        try{preview=await Service.PreviewAsync();}
+        catch(RuleViolation ex){preview=null;error=ex.Message;}
+        catch(Exception ex){preview=null;error="暂时无法加载待办和通知，请刷新重试。";Logger.LogWarning(ex,"Could not refresh inbox");}
+        finally{busy=false;}
+    }
+    async Task Read(InboxEntry entry)
+    {
+        if(busy)return;busy=true;error=null;
+        try{await Service.MarkReadAsync(entry.Id,entry.Source);}
+        catch(RuleViolation ex){error=ex.Message;}
+        finally{busy=false;}
+        if(error is null)await Load();
+    }
+    void LocationChanged(object? sender,LocationChangedEventArgs args)=>_ = InvokeAsync(async()=>{opened=null;await Load();StateHasChanged();});
+    void InboxChanged()=>_ = InvokeAsync(async()=>{await Load();StateHasChanged();});
+    async Task RefreshPeriodically()
+    {
+        using var timer=new PeriodicTimer(TimeSpan.FromSeconds(60));
+        try{while(await timer.WaitForNextTickAsync(stop.Token))await InvokeAsync(async()=>{await Load();StateHasChanged();});}
+        catch(OperationCanceledException)when(stop.IsCancellationRequested){}
+    }
+    public override void Dispose(){disposed=true;Navigation.LocationChanged-=LocationChanged;Service.Changed-=InboxChanged;stop.Cancel();base.Dispose();}
+}

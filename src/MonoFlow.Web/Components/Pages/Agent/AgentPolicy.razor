@@ -1,0 +1,18 @@
+@page "/agent/policy"
+@attribute [Authorize]
+@inject ModelEndpointService Service
+<WorkspacePageTitle/>
+<div class="heading"><div><h1>@T["Agent 设置"]</h1><p>@T["管理小易的执行边界与指令。"]</p></div></div>
+
+<InternalTabs Busy="busy">
+<Feedback Error="@error" Success="@success" Busy="busy"/>
+@if(policy is not null){<section class="panel"><div class="panel-head"><h2>@T["运行策略"]<small>@(policy.Revision == 0 ? T["默认策略 · 尚未保存"] : T.Format("配置版本 {0}",policy.Revision))</small></h2><button class="button" disabled="@busy" @onclick="Load">@T["重新加载"]</button></div><div class="panel-body"><p class="muted">@T["小易自主选择工具与答复；需审批的业务修改通过确认卡片处理。"]</p><EditForm Model="policy" OnSubmit="Save" FormName="agent-policy"><fieldset disabled="@busy"><div class="form-grid">
+<label>@T["最大轮数"]<InputNumber @bind-Value="policy.MaximumRounds" min="2" max="60"/></label><label>@T["单次处理时限（秒）"]<InputNumber @bind-Value="policy.TimeoutSeconds" min="10" max="600"/></label>
+<p class="muted wide">@T["模型请求和工具分别计时。工具超时交回模型处理，请求中断保留已完成记录；可继续请求或停止。"]</p>
+
+<label class="check"><InputCheckbox @bind-Value="policy.EnableStateActions"/>@T["开放小易正式状态动作"]</label><p class="muted">@T["请先完成当前模型事实验收；默认关闭。开启后按会话设置确认操作，完整业务校验仍然生效。"]</p>
+<label class="check"><InputCheckbox @bind-Value="policy.EnableArtifacts"/>@T["开放小易生成产物文件"]</label><p class="muted">@T["默认关闭。开启后可生成产物草稿和文件，不写入业务单据或作为凭证；内容仍受全体成员权限限制。"]</p>
+<label class="wide">@T["Agent 指令"]<InputTextArea @bind-Value="policy.Instructions" rows="6" maxlength="4000"/></label></div><p class="muted">@T["最大轮数包含审批续跑；达到上限即结束本轮，已保存结果和待确认提案保留。"]</p><button class="button primary" type="submit">@T["保存策略"]</button></fieldset></EditForm></div></section>}
+@if(policy is not null){<AgentMemoryPanel Shared="true"/>}
+</InternalTabs>
+@code{AgentRuntimePolicy? policy;bool busy;string? error,success;protected override Task OnInitializedAsync()=>Load();async Task Load(){error=success=null;try{policy=await Service.PolicyAsync();}catch(RuleViolation ex){policy=null;error=ex.Message;}}async Task Save(){if(busy||policy is null)return;busy=true;error=success=null;try{await Service.SavePolicyAsync(policy);await Load();success="运行策略已保存";}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}}}

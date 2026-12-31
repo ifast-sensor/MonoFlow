@@ -1,0 +1,102 @@
+@page "/orders/{Id:guid}"
+@attribute [Authorize]
+@inject ContractService Contracts
+@inject SalesService Sales
+@inject DocumentActionService BusinessActions
+@inject WorkspaceDrafts Drafts
+@inject WorkspaceTabs Tabs
+@inject NavigationManager Navigation
+@inject WorkspaceService Workspace
+<PageTitle>@T["销售订单 | 易单"]</PageTitle>
+<DocumentHeader Kind="order"><Title>@(document?.Number??T["销售订单"]) @if(document is not null){<span class="tag @(document.Status=="confirmed"?"green":"")">@T[SalesUi.State(document.Status)]</span>}</Title><Metadata>@if(document?.DisplayTitle is {Length:>0} orderTitle){<span>@T["业务标题"]：</span><strong>@orderTitle</strong><span> · </span>}@document?.CustomerName @if(document is not null){@if(document.SourceQuotationId is Guid quoteId&&actor?.Has("quotation.view")==true){<a class="document-source" href="@Continue($"quotations/{quoteId}")">@T["来源报价与版本记录 →"]</a>}}
+@if(document?.Id==Id && mainContract is {Id:Guid contractId} link){
+<a class="document-source" href='@Continue($"contracts/{contractId}?{OrderOrigin}")'>@T["主合同"]：@link.Number · @T[SalesUi.State(link.Status!)] →</a>
+}else if(document?.Id==Id && mainContract?.CanDraft==true){
+<a class="document-source" href='@Continue($"contracts/new?order={Id}&{OrderOrigin}")'>@T["起草主合同"]</a>
+}
+@if(document?.Date is DateOnly headerDate){<span class="document-header-date">@headerDate.ToString("yyyy-MM-dd")</span>}</Metadata><Summary>@if(document?.Gross is decimal gross){<strong>@T["含税总额"] ¥@SalesUi.Money(gross)</strong>}</Summary><Actions>
+@if(document is not null&&document.Id==Id&&DocumentCorrectionService.Supports("order",document.Status)&&Can(DocumentCorrectionService.Permission("order"))){<DocumentCorrectionEditor @key="document.Id" Kind="order" Id="document.Id" Disabled="@(busy||HasUnsavedDelivery())" Changed="Load"/>}
+<a class="button" href="@(DocumentNavigation.LocalReturn(ReturnTo)??(FromQuote.HasValue&&FromQuote==document?.SourceQuotationId?$"quotations/{FromQuote}":"orders"))">@T[DocumentNavigation.ReturnLabel(ReturnTo,FromQuote.HasValue&&FromQuote==document?.SourceQuotationId?"返回报价":"返回列表")]</a></Actions></DocumentHeader><Feedback Error="@(!confirm&&!review?error:null)" Success="@success" Busy="@(busy&&!confirm&&!review)"/><WorkspaceDraftNotice Restored="restored" Stale="@(document?.Version!=draftVersion)" Reload="ReloadDraft"/>
+@if(document is not null){
+<OrderCompletion DeliveryRequested='()=>section="order-delivery"' HistoryRequested='()=>section="order-activity"' Order="document" Actor="actor!" Disabled="busy" HasUnsavedChanges="HasUnsavedDelivery" HasOtherActions="@(Can("order.write")&&document.Gross.HasValue)" Changed="Load" BusinessActionSelected="SelectFlowAction" EditableChanged="value=>flowEditable=value">
+<Primary>@if(document.Status=="confirmed"&&document.DeliveryStatus is "unshipped" or "partial"&&Can("shipment.write")&&Can("shipment.view")){<a class="button" href='@Continue($"shipments/new?order={Id}&fromOrder={Id}")'>@T["准备发货"]</a>}</Primary>
+<Secondary>@if(Can("order.write")&&document.Gross.HasValue){<button class="button" disabled="@busy" @onclick="Copy">@T["复制为新草稿"]</button>}
+
+@if(document.Status=="draft"&&Can("order.write")&&document.Gross.HasValue){<a class="button" href="@DocumentNavigation.Link($"orders/{Id}/edit",Navigation.ToBaseRelativePath(Navigation.Uri))">@T["编辑成交内容"]</a>}
+@if(document.Status=="confirmed"&&Can("order.write")&&document.Gross.HasValue){<OrderAdjustmentEditor Document="document" Disabled="@(busy||HasUnsavedDelivery())" Changed="Load"/>}
+@if(Can("order.amount.read")){<a class="button" href="orders/@Id/exceptions">@T["履约变更"]</a>}
+</Secondary>
+
+</OrderCompletion>
+@if(review){<DocumentActionDialog Title="优惠复核" Error="@error" Busy="busy" Closed="CloseAction"><p>@T["请核对已保存的明细与最终成交总额。"]</p><label>@T["复核说明"]<textarea aria-label='@T["复核说明"]' @bind="reviewNote" maxlength="1000"/></label><div class="actions"><button class="button" disabled="@busy" @onclick="CloseAction">@T["取消"]</button><button class="button primary" disabled="@busy" @onclick="Review">@T["确认优惠复核"]</button></div></DocumentActionDialog>}
+@if(confirm){<DocumentActionDialog Title="确认销售订单" Error="@error" Busy="busy" Closed="CloseAction"><p>@T["核对产品、数量、价格和条款后确认；成交内容将锁定，收货资料与交期可后补。"]</p><div class="actions"><button class="button" disabled="@busy" @onclick="CloseAction">@T["取消"]</button><button class="button primary" disabled="@busy" @onclick="Confirm">@T["确认并冻结订单"]</button></div></DocumentActionDialog>}
+<DocumentTabs Items="@(actor is not null?DocumentSections.For(actor,ResourceAuthorization.For("order",document.Access)):[])" @bind-Selected="section" Busy="busy">
+<DocumentTabPanel Name="order-content">
+<FoldPanel Title="@T[document!.Gross.HasValue?"成交明细":"订单明细"]" Open="true"><div class="panel-body"><ContactSnapshotView Value="document!.BusinessContact" Label="订单联系人"/></div><SalesLines Document="document" Amounts="document!.Gross.HasValue"/></FoldPanel>
+@if(document!.Gross.HasValue){<FoldPanel Css="price-panel" Title="@T["条款与说明"]" Facts="@TermsFacts"><div class="panel-body">@if(document!.ReviewNote?.Length>0){<h3>@T["优惠复核说明"]</h3><p>@document!.ReviewNote</p>}<h3>@T["成交条款"]</h3><p class="preserve-lines"><DocumentValue Value="@document!.Terms"/></p>@if(document!.DiscountReason?.Length>0){<h3>@T["价格调整说明"]</h3><p>@document!.DiscountReason</p>}</div></FoldPanel><BillingPanel Actor="actor" Kind="order" Access="document.Access" Value="document.Billing" CustomerName="@document.CustomerName"><Extra><p>@T["客户采购日期"]：<DocumentValue Value='@(document!.CustomerPoDate?.ToString("yyyy-MM-dd"))'/></p></Extra></BillingPanel>}
+</DocumentTabPanel>
+<DocumentTabPanel Name="order-delivery">
+<EditForm @onchange="StateHasChanged" Model="document" OnSubmit="SaveDelivery" FormName="order"><fieldset disabled="@(!editable||busy)"><section class="panel"><div class="panel-head"><h2>@T["交付资料"]</h2><small>@T[document!.Lines.Any(l=>l.RemainingQuantity>0)?"收货资料可稍后补齐，准备发货时须填写完整。":"订单资料变更不影响各批次已保存的收货资料。"]</small></div><div class="panel-body form-grid"><div class="wide"><ContactEditor CustomerId="document!.CustomerId" Value="document!.BusinessContact" ValueChanged="c=>document!.BusinessContact=c??ContactSnapshot.Empty" Label="订单联系人" Editable="editable"/>@if(editable){<ShippingSourcePicker CustomerId="document!.CustomerId" ContactId="document!.RecipientContactId" AddressId="document!.ShippingAddressId" Changed="ShippingSelected"/>}</div><label>@T["客户采购单号"]@if(editable){<InputText aria-label='@T["客户采购单号"]' @bind-Value="document!.CustomerPo" maxlength="100"/>}else{<DocumentValue Value='@(document!.CustomerPo)'/>}</label><label>@T["收货人"]@if(editable){<InputText aria-label='@T["收货人"]' @bind-Value="document!.Recipient" maxlength="80"/>}else{<DocumentValue Value='@(document!.Recipient)'/>}</label><label>@T["联系电话"]@if(editable){<InputText aria-label='@T["联系电话"]' @bind-Value="document!.Phone" maxlength="50"/>}else{<DocumentValue Value='@(document!.Phone)'/>}</label><label>@T["收货地址"]@if(editable){<InputText aria-label='@T["收货地址"]' @bind-Value="document!.ShippingAddress" maxlength="500"/>}else{<DocumentValue Value='@(document!.ShippingAddress)'/>}</label><label class="wide">@T["交付说明"]@if(editable){<InputTextArea aria-label='@T["交付说明"]' @bind-Value="document!.DeliveryInstructions" maxlength="1000"/>}else{<DocumentValue Value='@(document!.DeliveryInstructions)'/>}</label>@if(editable&&document!.Status=="confirmed"){<label class="wide">@T["交付资料变更原因"]@if(editable){<InputTextArea aria-label='@T["交付资料变更原因"]' @bind-Value="changeReason" maxlength="1000"/>}else{<DocumentValue Value='@(changeReason)'/>}<span class="muted">@T["确认后的调整保留记录，不改写成交内容及已有合同、发货单。"]</span></label>}</div>@if(editable){<div class="panel-body form-row"><label>@T["整单约定交期（选填）"]@if(editable){<DateInput aria-label='@T["整单约定交期（选填）"]' @bind-Value="defaultDeliveryDate"/>}else{<DocumentValue Value='@(defaultDeliveryDate?.ToString("yyyy-MM-dd"))'/>}</label><div class="form-row"><button class="button" type="button" @onclick="ApplyDeliveryDate">@T["应用到全部明细"]</button></div></div>}<div class="table-wrap"><table><thead><tr><th>@T["型号"]</th><th>@T["数量"]</th><th>@T["交期（选填）"]</th></tr></thead><tbody>@foreach(var l in document!.Lines){<tr><td class="text-cell"><SpecificationSummary ProductName="@l.ProductName" ProductCode="@l.ProductCode" GroupName="@l.GroupName" Description="@l.Description" Json="@l.SpecificationJson"/></td><td class="nowrap">@l.Quantity.ToString("0.##") @l.Unit</td><td class="nowrap">@if(editable){<DateInput aria-label='@T["约定交期"]' @bind-Value="l.DeliveryDate"/>}else{<DocumentValue Value='@(l.DeliveryDate?.ToString("yyyy-MM-dd"))'/>}</td></tr>}</tbody></table></div></section></fieldset></EditForm>
+
+<OrderServices Document="document!" Actor="actor!" Updated="Load" Disabled="HasUnsavedDelivery()"/>
+<OrderFulfillment Version="document!.Version" Id="Id" Actor="actor!" Updated="Load"/>
+</DocumentTabPanel>
+<DocumentTabPanel Name="order-settlement">
+ @if(document?.Gross.HasValue==true&&actor is {IsCustomer:false}){
+  <OrderSettlementPanel @key="document" Order="document" Actor="actor" Disabled="@(busy||HasUnsavedDelivery())" Changed="CollaborationChanged"/>
+ }
+</DocumentTabPanel>
+<DocumentTabPanel Name="order-activity">
+
+<DocumentActivity Target='new("order",document!.Id)' Version="document!.Version" Changed="CollaborationChanged"/>
+@if(snapshot is not null){<FoldPanel Title="@T[snapshot.CaptureKind=="confirmation"?"确认时的订单快照":"存量订单归档快照"]" Facts="@SnapshotFacts"><div class="panel-body"><p class="muted">@SnapshotFacts</p>@if(snapshot.CaptureKind=="existing"){<p class="muted">@T["此快照反映上述保存时间的内容，并非最初确认记录。"]</p>}<ContactSnapshotView Value="snapshot.Document.BusinessContact" Label="订单联系人"/><p>@T["业务标题"]：@snapshot.Document.DisplayTitle</p><p>@T["客户"]：@snapshot.Document.CustomerName</p><p>@T["收货人"]：<DocumentValue Value="@snapshot.Document.Recipient"/> · <DocumentValue Value="@snapshot.Document.Phone"/></p><p>@T["收货地址"]：<DocumentValue Value="@snapshot.Document.ShippingAddress"/></p><h3>@T["成交条款"]</h3><p class="preserve-lines"><DocumentValue Value="@snapshot.Document.Terms"/></p></div><SalesLines Document="snapshot.Document" Amounts="true"/></FoldPanel>}
+</DocumentTabPanel>
+<DocumentTabPanel Name="order-files">
+@if(document is not null&&actor is not null){<DocumentAttachments Target='new("order",document!.Id)' Actor="actor" Authorization='ResourceAuthorization.For("order",document.Access)' Version="document!.Version" Status="@document!.Status" Disabled="@(busy||HasUnsavedDelivery())" Changed="AttachmentsChanged"/>}
+</DocumentTabPanel>
+</DocumentTabs>
+@if(document.Status=="draft"&&document.NeedsReview){<p class="muted">@T[(document.ReviewedBy is null?"当前订单含价格调整，确认前须完成优惠复核。":"当前成交版本已完成优惠复核。修改成交内容后需要重新复核。")]</p>}
+@if(editable&&(section=="order-delivery"||HasUnsavedDelivery())){<FormSaveBar Dirty="HasUnsavedDelivery()" Busy="busy"><button type="button" class="button primary" disabled="@busy" @onclick="SaveDelivery">@T["保存交付资料"]</button></FormSaveBar>}
+
+}
+@code{
+DocumentFlowAvailableAction? flowAction;bool flowEditable=true;
+void SelectFlowAction(DocumentFlowAvailableAction action){flowAction=action;if(action.Code=="review")BeginReview();else BeginConfirm();}
+
+void CloseAction(){if(busy)return;confirm=review=false;error=null;}
+OrderContractLink? mainContract;
+string OrderOrigin=>$"fromOrder={Id}&fromSection={section["order-".Length..]}";
+[SupplyParameterFromQuery(Name="returnTo")]public string? ReturnTo{get;set;}
+string Continue(string destination)=>DocumentNavigation.Link(destination,Navigation.ToBaseRelativePath(Navigation.Uri));
+string section="order-content";
+[Parameter]public Guid Id{get;set;}[SupplyParameterFromQuery(Name="section")]public string? RequestedSection{get;set;}[SupplyParameterFromQuery(Name="fromQuote")]public Guid? FromQuote{get;set;}SalesDocument? document;OrderConfirmationSnapshot? snapshot;Actor? actor;string? error,success;bool busy,confirm,review;string reviewNote="";Guid reviewKey;Guid confirmKey;string savedDelivery="",changeReason="";DateOnly? defaultDeliveryDate;
+bool Can(string p)=>document is not null&&actor is not null&&ResourceAuthorization.For("order",document.Access).Can(actor,p);bool editable=>(document?.Status=="confirmed"||flowEditable&&document?.Status=="draft")&&Can("order.write");
+ string TermsFacts=>string.Join(" · ",new[]{FoldPanel.Preview(document?.Terms),Notes>0?T.Format("另有 {0} 条说明",Notes):null}.Where(s=>!string.IsNullOrEmpty(s)));
+ int Notes=>new[]{document?.ReviewNote,document?.DiscountReason}.Count(t=>!string.IsNullOrWhiteSpace(t));
+ string SnapshotFacts=>snapshot is { } s?string.Join(" · ",new[]{Shanghai(s.CapturedAt),T.Format("订单版本 {0}",s.OrderVersion)}):"";
+ static string Shanghai(DateTime utc)=>TimeZoneInfo.ConvertTimeFromUtc(utc,TimeZoneInfo.FindSystemTimeZoneById("Asia/Shanghai")).ToString("yyyy-MM-dd HH:mm");
+bool HasUnsavedDelivery()=>savedDelivery!=DeliveryFingerprint();
+string DeliveryFingerprint()=>System.Text.Json.JsonSerializer.Serialize(new{Contact=document?.BusinessContact,document?.RecipientContactId,document?.ShippingAddressId,document?.Recipient,document?.Phone,document?.ShippingAddress,document?.CustomerPo,document?.DeliveryInstructions,Dates=document?.Lines.Select(l=>new{l.Id,l.DeliveryDate}),changeReason});
+protected override async Task OnParametersSetAsync(){KeepDraft();error=success=null;confirm=review=false;if(RequestedSection is "content" or "delivery" or "settlement" or "files" or "activity")section="order-"+RequestedSection;else if(document?.Id!=Id)section="order-content";await Load();RestoreDraft();}
+async Task Copy(){if(busy||document is null)return;busy=true;error=null;try{var id=await Sales.CopyAsync(new("order",document.Id,document.Version,Guid.NewGuid()));Navigation.NavigateTo("orders/"+id+"/edit");}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}}
+ async Task Load(){mainContract=null;try{actor=await Workspace.MeAsync();document=await Sales.OrderAsync(Id);mainContract=actor.Has("contract.view")?await Contracts.MainContractLinkAsync(Id):null;snapshot=document.Gross.HasValue&&document.Status!="draft"?await Sales.ConfirmationSnapshotAsync(Id):null;changeReason="";defaultDeliveryDate=null;savedDelivery=DeliveryFingerprint();}catch(RuleViolation ex){document=null;snapshot=null;error=ex.Message;}}
+ async Task CollaborationChanged(){if(HasUnsavedDelivery())return;await Load();}
+async Task AttachmentsChanged(string message){await Load();success=message;}
+void ShippingSelected(ShippingChoice c){if(document is null)return;document.RecipientContactId=c.ContactId;document.ShippingAddressId=c.AddressId;if(c.Name is not null)document.Recipient=c.Name;if(c.Phone is not null)document.Phone=c.Phone;if(c.Address is not null)document.ShippingAddress=c.Address;}
+void ApplyDeliveryDate(){if(document is null||!editable||busy)return;foreach(var line in document.Lines)line.DeliveryDate=defaultDeliveryDate;}
+async Task SaveDelivery(){if(busy||document is null)return;busy=true;error=success=null;try{await Sales.SaveDeliveryPlanAsync(new(Id,restored?draftVersion:document.Version,Guid.NewGuid(),document.Recipient,document.Phone,document.ShippingAddress,document.CustomerPo,document.DeliveryInstructions,document.Lines.ToDictionary(l=>l.Id,l=>l.DeliveryDate),changeReason){Contact=document.BusinessContact,RecipientContactId=document.RecipientContactId,ShippingAddressId=document.ShippingAddressId});suppressDraft=true;Drafts.Clear(deliveryKey);restored=false;await Load();Drafts.Open(deliveryKey);suppressDraft=false;confirm=false;success="交付资料已保存，成交金额保持不变";}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}}
+void BeginReview(){error=success=null;if(savedDelivery!=DeliveryFingerprint()){error="交付资料尚未保存，请先保存。";return;}confirm=false;review=true;reviewNote="";reviewKey=Guid.NewGuid();}
+async Task Review(){if(busy||document is null)return;busy=true;error=success=null;try{if(savedDelivery!=DeliveryFingerprint())throw new RuleViolation("交付资料尚未保存。");await BusinessActions.ExecuteAsync(new("order",Id,document.Version,reviewKey,flowAction?.Key??"review",reviewNote){DefinitionId=flowAction?.DefinitionId,FlowVersion=flowAction?.FlowVersion});review=false;await Load();success="订单优惠复核已完成";}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}}
+void BeginConfirm(){review=false;error=success=null;if(savedDelivery!=DeliveryFingerprint()){error="交付资料尚未保存，请先保存再确认订单。";return;}confirm=true;confirmKey=Guid.NewGuid();}
+async Task Confirm(){if(busy||document is null)return;busy=true;error=success=null;try{if(savedDelivery!=DeliveryFingerprint())throw new RuleViolation("交付资料尚未保存。");await BusinessActions.ExecuteAsync(new("order",Id,document.Version,confirmKey,flowAction?.Key??"confirm"){DefinitionId=flowAction?.DefinitionId,FlowVersion=flowAction?.FlowVersion});confirm=false;await Load();success="销售订单已确认";}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}}
+}
+
+@code{
+ string deliveryKey="";bool restored,suppressDraft;long draftVersion;
+ sealed record DeliveryState(long Version,ContactSnapshot Contact,Guid? RecipientId,Guid? AddressId,string Recipient,string Phone,string Address,string Po,string Instructions,Dictionary<Guid,DateOnly?> Dates,string Reason,DateOnly? DefaultDate,string Baseline);
+ void KeepDraft(){if(!suppressDraft&&actor is not null&&document is not null&&deliveryKey.Length>0)Drafts.Track(deliveryKey,new DeliveryState(restored?draftVersion:document.Version,document.BusinessContact,document.RecipientContactId,document.ShippingAddressId,document.Recipient,document.Phone,document.ShippingAddress,document.CustomerPo,document.DeliveryInstructions,document.Lines.ToDictionary(l=>l.Id,l=>l.DeliveryDate),changeReason,defaultDeliveryDate,savedDelivery),editable&&(HasUnsavedDelivery()||defaultDeliveryDate is not null));}
+ void RestoreDraft(){if(actor is null)return;Drafts.Bind(actor.CompanyId,actor.Id);var key=WorkspaceTabs.Group(Navigation.ToBaseRelativePath(Navigation.Uri)).Key;deliveryKey=key+":delivery";Drafts.Open(key);Drafts.Open(deliveryKey);restored=false;var cached=Drafts.Read<DeliveryState>(deliveryKey);if(cached is not null&&editable&&document is not null){draftVersion=cached.Version;document.BusinessContact=cached.Contact;document.RecipientContactId=cached.RecipientId;document.ShippingAddressId=cached.AddressId;document.Recipient=cached.Recipient;document.Phone=cached.Phone;document.ShippingAddress=cached.Address;document.CustomerPo=cached.Po;document.DeliveryInstructions=cached.Instructions;foreach(var l in document.Lines)l.DeliveryDate=cached.Dates.GetValueOrDefault(l.Id);changeReason=cached.Reason;defaultDeliveryDate=cached.DefaultDate;savedDelivery=cached.Baseline;restored=true;}else if(cached is not null)Drafts.Clear(deliveryKey);if(document is not null)Tabs.Title(key,document.Number);}
+ protected override Task OnAfterRenderAsync(bool firstRender){KeepDraft();return base.OnAfterRenderAsync(firstRender);}
+ public override void Dispose(){KeepDraft();base.Dispose();}
+ async Task ReloadDraft(){suppressDraft=true;Drafts.Clear(deliveryKey);restored=false;await Load();Drafts.Open(deliveryKey);suppressDraft=false;}
+}

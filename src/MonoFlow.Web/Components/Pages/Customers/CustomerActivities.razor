@@ -1,0 +1,53 @@
+@page "/customers/{Id:guid}/activities"
+@attribute [Authorize]
+@inject WorkspaceService Workspace
+@inject CustomerActivityService Service
+<PageTitle>@T["客户沟通记录 | 易单"]</PageTitle>
+<div class="heading"><div><h1>@customer?.Name</h1><p>@T["记录客户交流及约定事项，无需报价或订单。"]</p></div><a class="button" href="customers">@T["返回客户"]</a></div>
+<InternalTabs Busy="busy">
+<Feedback Error="@(editing?null:error)" Success="@success" Busy="@(busy&&!editing)"/>
+@if(customer is not null){
+<section class="panel"><div class="panel-head"><h2>@T["沟通记录"]</h2>@if(canWrite){<button class="button primary" disabled="@(busy||selection.Busy)" @onclick="()=>Begin(null)">@T["记录交流"]</button>}</div>
+<form class="filters" @onsubmit="Search" @onsubmit:preventDefault><label>@T["搜索"]<input aria-label='@T["搜索沟通记录"]' @bind="query.Search" maxlength="100"/></label><button class="button" disabled="@busy">@T["查询"]</button></form><BusinessSearchStatus Mode="@(page.SearchMode)"/></section>
+<p class="muted">@T["联系日期仅作记录，不生成提醒；缺少记录不代表未跟进。"]</p>
+<ListDeleteActions Kind="customer_activity" Actor="actor" Selection="selection" Changed="StateHasChanged" Deleted="Load" ReviewMessage="所选沟通记录将永久删除，请核对后确认。"/>
+<div class="table-wrap"><table><thead><tr>@if(canClear){<th class="selection-cell"><ListSelectAll Checked="selection.All" Partial="@(selection.Count>0&&!selection.All)" Disabled="@(busy||selection.Busy||selection.Page.Count==0)" Changed="selection.ToggleAll"/></th>}<th>@T["沟通日期"]</th><th>@T["沟通主题"]</th><th>@T["方式 / 联系人"]</th><th>@T["约定联系日期"]</th><th>@T["记录人"]</th><th class="right">@T["操作"]</th></tr></thead><tbody>
+@foreach(var item in page.Items){<tr @key="item.Id">
+@if(canClear){<td class="selection-cell">@if(item.CreatedBy==actor?.Id){<input class="list-checkbox" type="checkbox" aria-label="@T.Format("选择 {0}",item.Title)" checked="@selection.Contains(item.Id)" disabled="@(busy||selection.Busy)" @onchange="e=>selection.Toggle(item.Id,(bool)e.Value!)"/>}</td>}
+<td class="nowrap">@item.OccurredOn.ToString("yyyy-MM-dd")</td><td class="text-cell primary-text-cell">@item.Title</td><td class="text-cell short-text-cell">@T[Channel(item.Channel)]<small>@item.ContactName</small></td><td class="nowrap">@(item.FollowUpOn?.ToString("yyyy-MM-dd")??"—")</td><td class="nowrap">@item.Author</td><td class="right"><div class="actions"><button class="button" disabled="@(busy||selection.Busy)" @onclick="()=>detail=detail?.Id==item.Id?null:item">@T[detail?.Id==item.Id?"收起详情":"查看详情"]</button>@if(canWrite&&item.CreatedBy==actor?.Id){<button class="button" disabled="@(busy||selection.Busy)" @onclick="()=>Begin(item)">@T["编辑"]</button>}</div></td></tr>}
+</tbody></table></div>
+@if(detail is not null){<section class="panel"><div class="panel-head"><h2>@detail.Title</h2></div><div class="panel-body">
+<p class="preserve-lines">@detail.Body</p>@if(detail.NextStep.Length>0){<h3>@T["下一步约定"]</h3><p class="preserve-lines">@detail.NextStep</p>}
+<p class="muted">@T["记录人"]：@detail.Author · @T["录入时间"]：@detail.CreatedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm") @if(detail.Version>1){<span> · @T["最近修改"]：@detail.UpdatedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm")</span>}</p></div></section>}
+@if(!busy&&page.Total==0){<EmptyState Title="暂无沟通记录" Description="手工记录，或让小易整理你提供的交流内容。"/>}
+<ListPager Total="page.Total" Page="page.Page" PageSize="page.PageSize" Busy="busy" PageChanged="Go" PageSizeChanged="Resize"/>
+}
+</InternalTabs>
+@if(editing){
+<EditDrawer Title="@(draft.Version==0?"记录交流":"编辑沟通记录")" FormId="customer-activity" SaveLabel="保存沟通记录" Busy="busy" HasUnsavedChanges="()=>Fingerprint()!=baseline" Closed="Close">
+<ChildContent><Feedback Error="@error"/>
+<EditForm Model="draft" OnSubmit="Save" FormName="customer-activity" id="customer-activity"><fieldset disabled="@busy">
+<div class="form-grid"><label>@T["沟通日期"]<DateInput aria-label='@T["沟通日期"]' @bind-Value="draft.OccurredOn"/></label>
+<label>@T["沟通方式"]<InputSelect aria-label='@T["沟通方式"]' @bind-Value="draft.Channel">@foreach(var channel in channels){<option value="@channel">@T[Channel(channel)]</option>}</InputSelect></label>
+<label>@T["联系人"]<InputText aria-label='@T["沟通联系人"]' @bind-Value="draft.ContactName" maxlength="80"/></label>
+<label>@T["约定联系日期（选填）"]<DateInput aria-label='@T["约定联系日期"]' @bind-Value="draft.FollowUpOn"/></label></div>
+<label>@T["沟通主题"]<InputText aria-label='@T["沟通主题"]' @bind-Value="draft.Title" maxlength="100"/></label>
+<label>@T["沟通内容"]<InputTextArea aria-label='@T["沟通内容"]' @bind-Value="draft.Body" maxlength="4000" rows="8"/></label>
+<label>@T["下一步约定（选填）"]<InputTextArea aria-label='@T["下一步约定"]' @bind-Value="draft.NextStep" maxlength="1000" rows="3"/></label>
+</fieldset></EditForm></ChildContent></EditDrawer>
+}
+@code {
+    [Parameter] public Guid Id {get;set;}
+    Customer? customer; Actor? actor; bool canWrite,canClear,busy,editing; string? error,success; string baseline="";
+    BulkSelection selection=new();CustomerActivity? detail;
+    CustomerActivityQuery query=new(); PageResult<CustomerActivity> page=new([],0,1,20); CustomerActivityDraft draft=new(); Guid key;
+    static readonly string[] channels=["phone","wechat","visit","email","other"];
+    static string Channel(string value)=>value switch{"phone"=>"电话","wechat"=>"微信","visit"=>"拜访","email"=>"邮件",_=>"其他"};
+    protected override async Task OnParametersSetAsync(){if(query.CustomerId!=Id){query=new(){CustomerId=Id};editing=false;}await Load();}
+    async Task Load(){selection.Clear();detail=null;busy=true;error=null;try{page=await Service.PageAsync(query);query.Page=page.Page;customer=await Workspace.CustomerAsync(Id);actor=await Workspace.MeAsync();canClear=!actor.IsCustomer&&ResourceAuthorization.For("customer",customer.Access).Can(actor,"customer.write");canWrite=canClear&&customer.Active;selection.SetPage(canClear?page.Items.Where(x=>x.CreatedBy==actor.Id).Select(x=>new DeleteItem(x.Id,x.Version)):[]);}catch(RuleViolation ex){error=ex.Message;customer=null;}finally{busy=false;}}
+    Task Search(){query.Page=1;return Load();} Task Go(int value){query.Page=value;return Load();} Task Resize(int value){query.PageSize=value;return Search();}
+    string Fingerprint()=>System.Text.Json.JsonSerializer.Serialize(draft);
+    void Begin(CustomerActivity? item){draft=item is null?new(){CustomerId=Id}:new(){Id=item.Id,CustomerId=Id,Version=item.Version,OccurredOn=item.OccurredOn,Channel=item.Channel,ContactName=item.ContactName,Title=item.Title,Body=item.Body,NextStep=item.NextStep,FollowUpOn=item.FollowUpOn};key=Guid.NewGuid();baseline=Fingerprint();error=success=null;editing=true;}
+    void Close(){editing=false;error=null;}
+    async Task Save(){if(busy)return;busy=true;error=null;try{await Service.SaveAsync(draft,key);editing=false;await Load();success="沟通记录已保存";}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}}
+}

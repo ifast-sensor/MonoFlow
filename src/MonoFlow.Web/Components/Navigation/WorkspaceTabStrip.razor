@@ -1,0 +1,38 @@
+@implements IAsyncDisposable
+@inject Microsoft.JSInterop.IJSRuntime JS
+<nav class="workspace-tabs" @ref="element" aria-label='@T["工作区页签"]'>
+ <div class="workspace-tab-list">
+ @foreach(var tab in Items){
+  <div @key="tab.Key" data-tab-key="@tab.Key" class="workspace-tab @DocumentTypeUi.Css(DocumentTypeUi.KindFromPath(tab.Url)) @(tab.Key==ActiveKey?"active":"")">
+   <a href="@tab.Url" title="@T[tab.Title]" aria-current="@(tab.Key==ActiveKey?"page":null)">@if(DocumentTypeUi.KindFromPath(tab.Url) is {Length:>0} kind){<Icon Name="@DocumentTypeUi.IconKey(kind)"/>}@T[tab.Title]@if(Dirty?.Invoke(tab.Key)==true){<span class="draft-dot" title='@T["有未保存内容"]' aria-label='@T["有未保存内容"]'> •</span>}</a>
+   @if(tab.Key!="home"){<button type="button" title='@T["关闭页签"]' aria-label='@T.Format("关闭 {0}",T[tab.Title])' @onclick="()=>Closed.InvokeAsync(tab.Key)">×</button>}
+  </div>
+ }
+ </div>
+ <details class="workspace-more" data-tab-more>
+  <summary aria-label='@T["页签菜单"]'>@T["页签"]<span class="tab-overflow-count" data-tab-overflow-count hidden></span><span aria-hidden="true">⌄</span></summary>
+  <div class="workspace-menu" aria-label='@T["页签菜单"]'><div data-tab-overflow hidden><p class="workspace-menu-heading">@T["其他页签"]</p>
+   @foreach(var tab in Items){
+    <div @key="tab.Key" class="workspace-menu-item" data-menu-key="@tab.Key" hidden>
+     <a href="@tab.Url" title="@T[tab.Title]">@T[tab.Title]@if(Dirty?.Invoke(tab.Key)==true){<span class="draft-dot" title='@T["有未保存内容"]' aria-label='@T["有未保存内容"]'> •</span>}</a>
+     @if(tab.Key!="home"){<button type="button" aria-label='@T.Format("关闭 {0}",T[tab.Title])' @onclick="()=>Closed.InvokeAsync(tab.Key)">×</button>}
+    </div>
+   }
+   </div><div class="workspace-menu-actions">
+    <button type="button" disabled="@(!Items.Any(t=>t.Key!="home"&&t.Key!=ActiveKey))" @onclick="()=>CloseOthers.InvokeAsync()">@T["关闭其他页签"]</button>
+    <button type="button" disabled="@(!Items.Any(t=>t.Key!="home"))" @onclick="()=>CloseAll.InvokeAsync()">@T["关闭全部页签"]</button>
+   </div>
+  </div>
+ </details>
+</nav>
+@code {
+ [Parameter,EditorRequired] public List<(string Key,string Title,string Url)> Items {get;set;}=[];
+ [Parameter] public Func<string,bool>? Dirty {get;set;}
+ [Parameter] public string ActiveKey {get;set;}="home";
+ [Parameter] public EventCallback<string> Closed {get;set;}
+ [Parameter] public EventCallback CloseOthers {get;set;}
+ [Parameter] public EventCallback CloseAll {get;set;}
+ ElementReference element;
+ protected override async Task OnAfterRenderAsync(bool firstRender){try{await JS.InvokeVoidAsync("monoTabs.layout",element);}catch(Microsoft.JSInterop.JSDisconnectedException){} }
+ public async ValueTask DisposeAsync(){base.Dispose();try{await JS.InvokeVoidAsync("monoTabs.dispose",element);}catch(Microsoft.JSInterop.JSDisconnectedException){} }
+}

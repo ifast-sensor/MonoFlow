@@ -1,0 +1,2 @@
+@if(Before!=After){<div class="panel-body"><h4>@T["联系人变更"]</h4><div class="form-grid"><div><small>@T["修改前"]</small><ContactSnapshotView Value="Before"/></div><div><small>@T["修改后"]</small><ContactSnapshotView Value="After"/></div></div></div>}
+@code{[Parameter]public ContactSnapshot? Before{get;set;}[Parameter]public ContactSnapshot? After{get;set;}}

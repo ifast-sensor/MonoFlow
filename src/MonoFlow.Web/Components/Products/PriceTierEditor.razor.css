@@ -1,0 +1,2 @@
+.sku-price-editor{padding:14px 0}.sku-price-editor input,.sku-price-editor select{min-width:85px;width:100%;max-width:150px}.sku-price-editor th,.sku-price-editor td{padding:10px}.sku-price-editor .actions{margin-top:12px}.sku-price-editor .muted{white-space:normal}
+.sku-price-editor tbody tr+tr td{border-top:1px solid var(--line)}.sku-price-editor th+th,.sku-price-editor td+td{border-left:1px solid var(--line)}

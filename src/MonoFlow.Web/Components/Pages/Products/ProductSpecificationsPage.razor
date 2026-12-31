@@ -1,0 +1,50 @@
+@page "/products/{Id:guid}/specifications"
+@attribute [Authorize]
+@inject WorkspaceService Service
+<PageTitle>@T["销售规格与价格"] · @product?.Name</PageTitle>
+<div class="heading"><div><h1>@product?.Name</h1><p class="muted">@T["产品编码"] · @product?.Code</p></div><a class="button" href="products">@T["返回产品"]</a></div>
+<InternalTabs Busy="busy"><Feedback Error="@error" Success="@success" Busy="busy"/>
+@if(product is not null){<section class="panel"><div class="panel-head"><h2>@T["销售规格与价格"]<small>CNY</small></h2>@if(canWrite){<button class="button primary" disabled="@busy" @onclick="New">@T["新增标准规格"]</button>}</div>
+<div class="panel-body muted">@T["常用配置建标准规格，临时配置在报价、订单中填写。数量填件数，长度等写入规格。"]</div>
+<div class="table-wrap"><table class="sku-table"><thead><tr><th>@T["图片"]</th><th>@T["规格编码（SKU）"]</th><th>@T["规格名称"]</th><th>@T["厂商／品牌"]</th><th>@T["规格属性"]</th>@if(canReadPrice){<th>@T["含税阶梯单价"]</th>}<th>@T["状态"]</th><th></th></tr></thead><tbody>
+@foreach(var s in specifications){<tr><td><SkuThumbnail ImageId="s.DisplayImageId" Scope="@s.ImageScope" Caption="@s.ImageCaption"/></td><td class="text-cell sku-code-cell">@s.Code @if(s.IsDefault){<span class="tag">@T["默认"]</span>}</td><td class="text-cell sku-name-cell">@T[s.Name]</td><td class="text-cell">@BrandText(s)</td><td class="text-cell sku-property-cell"><SpecificationValues Values="s.Values"/></td>@if(canReadPrice){<td class="nowrap">@if(s.Prices is not {Count:>0} prices){<span class="muted">@T["未设置"]</span>}else{<div class="sku-price-summary">@for(var i=0;i<prices.Count;i++){var tier=prices[i];var upper=tier.Maximum??(i+1<prices.Count?prices[i+1].Minimum-1:(decimal?)null);<div><span>@(upper is decimal max?T.Format("{0}–{1} {2}",BusinessNumberFormatter.Quantity(tier.Minimum),BusinessNumberFormatter.Quantity(max),T[product.Unit]):T.Format("{0} {1}及以上",BusinessNumberFormatter.Quantity(tier.Minimum),T[product.Unit]))</span><strong>@T.Price(tier.InclusiveUnitPrice)</strong><small>@T[tier.InclusiveUnitPrice.HasValue?"含税":"税率待补充"] @if(tier.TaxRate is decimal rate){<span>· @T["税率"] @BusinessNumberFormatter.Quantity(rate)%</span>} · @T["未税单价"] @T.Price(tier.UnitPrice)</small></div>}<small>@T.Format("价格版本 {0}",s.PriceVersion)</small></div>}</td>}<td class="nowrap">@T[s.Active?"启用":"停用"]</td><td><div class="actions">@if(canWrite){<button class="button" disabled="@busy" @onclick="()=>Edit(s)">@T["编辑"]</button>}@if(canPrice&&canReadPrice){<button class="button" disabled="@busy" @onclick="()=>EditPrices(s)">@T["价格"]</button>}@if(canDelete&&!s.IsDefault){<button class="button" disabled="@busy" @onclick="()=>BeginDelete(s)">@T["删除"]</button>}</div></td></tr>}
+</tbody></table></div>@if(specifications.Count==0){<EmptyState Title="暂无标准规格"/>}</section>}
+@if(editing is not null){<EditDrawer Title="@(priceOnly?"SKU 阶梯价格":"销售规格")" IsBusy="()=>busy" HasUnsavedChanges="()=>Dirty" Closed="()=>editing=null"><ChildContent>
+<Feedback Error="@error"/><EditForm Model="editing" OnSubmit="Save" FormName="product-specification"><fieldset disabled="@busy">@if(priceOnly){<h3>@editing.Code · @T[editing.Name]</h3>}else{<div class="form-grid">
+<label>@T["规格编码（SKU）"]<input required maxlength="60" @bind="editing.Code"/></label><label>@T["规格名称"]<input required maxlength="120" @bind="editing.Name"/></label><ProductBrandSelect Items="brands" @bind-Value="editing.BrandId" EmptyLabel="@InheritedBrandLabel"/>
+<label class="check"><input type="checkbox" @bind="editing.IsDefault"/>@T["设为默认规格"]</label>
+<label class="check"><input type="checkbox" @bind="editing.Active"/>@T["启用"]</label></div><h3>@T["识别图（选填）"]</h3>
+<div class="sku-image-editor">
+@if(imageUpload is not null){<img class="pending-image" src="@pendingImageUrl" alt="@imageUpload.Caption"/>}else{<SkuThumbnail ImageId="SelectedImage?.Id" Scope="@(editing.ImageId.HasValue?"sku":"model")" Caption="@(SelectedImage?.Caption??string.Empty)"/>}
+<div><label>@T["复用已有图片"]<select @bind="editing.ImageId" @bind:after="ClearUpload"><option value="">@T["使用型号封面"]</option>@foreach(var picture in images){<option value="@picture.Id">@(picture.Caption.Length>0?picture.Caption:T["产品图片"]) · @T[picture.IsShared?"型号示意图":"规格识别图"]</option>}</select></label>
+<label>@T["上传规格识别图"]<InputFile OnChange="SelectImage" accept="image/png,image/jpeg"/></label>
+<button type="button" class="text-button" @onclick="ClearImage">@T["恢复使用型号封面"]</button>
+</div></div><p class="muted">@T["每个规格可选一张识别图；未设置时显示型号示意图。支持 PNG、JPEG，上传最多 50 MB，自动优化后随规格一起保存。"]</p>
+<h3>@T["规格属性"]</h3><SpecificationEditor Values="values"/>}
+@if(canReadPrice){<h3>@T["阶梯价格"]</h3><PriceTierEditor DefaultTaxRate="ProductKinds.DefaultTaxRate(product?.Kind??ProductKinds.Goods)" Tiers="tiers" ReadOnly="@(!canPrice)"/>}
+<div class="actions"><button class="button primary" type="submit">@T[priceOnly?"保存价格版本":"保存规格"]</button></div></fieldset></EditForm>
+</ChildContent></EditDrawer>}
+@if(deleting is not null){<DeleteConfirmation Title="删除规格" Description="删除后，新单据不能再选择此规格，已有单据保留原规格和价格并可继续流转。" Subject="@(deleting.Code+" · "+T[deleting.Name])" Busy="busy" Error="@error" Confirmed="DeleteSpecification" Cancelled="()=>deleting=null"/>}
+</InternalTabs>
+@code{
+[Parameter]public Guid Id{get;set;}Product? product;IReadOnlyList<ProductSpecification> specifications=[];IReadOnlyList<ProductImage> images=[];IReadOnlyList<ProductBrand> brands=[];SpecificationImageUpload? imageUpload;string pendingImageUrl="",pendingImageHash="";ProductSpecification? editing,deleting;List<SpecificationValue> values=[];List<PriceTier> tiers=[];bool priceOnly;bool busy,canWrite,canPrice,canReadPrice,canDelete;string? error,success;string baseline="";
+string Fingerprint()=>System.Text.Json.JsonSerializer.Serialize(new{editing,values,tiers,pendingImageHash});bool Dirty=>editing is not null&&Fingerprint()!=baseline;
+string InheritedBrandLabel=>string.IsNullOrEmpty(product?.Brand)?T["跟随型号品牌"]:T.Format("跟随型号：{0}",product!.Brand);
+string BrandText(ProductSpecification s)=>s.Brand.Length==0?T["未设置"]:s.BrandId is null?T.Format("默认：{0}",s.Brand):s.Brand;
+protected override Task OnParametersSetAsync()=>Load();
+async Task Load(){try{var a=await Service.MeAsync();canWrite=a.Has("product.write");canDelete=a.Has("product.view")&&a.Has("product.delete");canPrice=a.Has("product.price.write");canReadPrice=a.Has("product.price.read");product=await Service.ProductAsync(Id);specifications=await Service.SpecificationsAsync(Id);images=await Service.ImagesAsync(Id);brands=await Service.ProductBrandsAsync();}catch(RuleViolation e){error=e.Message;}}
+void BeginDelete(ProductSpecification s){if(busy||s.IsDefault)return;error=success=null;deleting=s;}
+async Task DeleteSpecification(){if(busy||deleting is null||product is null)return;busy=true;error=success=null;try{await Service.DeleteSpecificationAsync(Id,product.Version,deleting.Id,deleting.Version);deleting=null;await Load();success="规格已删除，已有单据不受影响。";}catch(RuleViolation ex){error=ex.Message;}finally{busy=false;}}
+void New(){ClearUpload();priceOnly=false;editing=new(){ProductId=Id};values=[new()];tiers=[];baseline=Fingerprint();error=null;}
+void Edit(ProductSpecification s){ClearUpload();priceOnly=false;editing=System.Text.Json.JsonSerializer.Deserialize<ProductSpecification>(System.Text.Json.JsonSerializer.Serialize(s));values=editing!.Values;tiers=editing.Prices??[];baseline=Fingerprint();error=null;}
+void EditPrices(ProductSpecification s){Edit(s);priceOnly=true;}
+ProductImage? SelectedImage=>images.FirstOrDefault(i=>editing?.ImageId is Guid id?i.Id==id:i.IsShared&&i.IsCover);
+void ClearUpload(){imageUpload=null;pendingImageUrl=pendingImageHash="";}
+void ClearImage(){ClearUpload();if(editing is not null)editing.ImageId=null;}
+async Task SelectImage(InputFileChangeEventArgs args){
+ if(editing is null||busy)return;busy=true;error=null;
+ try{await using var stream=args.File.OpenReadStream(FileUploadLimits.MaximumBytes);var caption=Path.GetFileNameWithoutExtension(args.File.Name);imageUpload=(await Service.PrepareProductImageAsync(stream,caption.Length>200?caption[..200]:caption)) with{SpecificationId=editing.Id};var data=imageUpload.Data;var type=ImageContent.Validate(data,ImageContent.ProductMaximumBytes);pendingImageHash=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(data));pendingImageUrl="data:"+type+";base64,"+Convert.ToBase64String(data);}
+ catch(Exception ex)when(ex is RuleViolation or IOException){error=ex is RuleViolation?ex.Message:"图片读取失败，请重新选择。";}finally{busy=false;}
+}
+async Task Save(){if(busy||editing is null||product is null)return;busy=true;error=success=null;try{editing.Values=values;editing.Prices=canReadPrice?tiers:null;if(priceOnly)await Service.SaveSpecificationPricesAsync(Id,product.Version,new(editing.Id,editing.Version,tiers));else await Service.SaveSpecificationsAsync(Id,product.Version,[editing],imageUpload);editing=null;ClearUpload();await Load();success=priceOnly?"新价格版本已保存":"规格已保存";}catch(RuleViolation e){error=e.Message;}finally{busy=false;}}
+}

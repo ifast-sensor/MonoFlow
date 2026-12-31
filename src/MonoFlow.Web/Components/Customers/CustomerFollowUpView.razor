@@ -1,0 +1,5 @@
+@if(Value.LastContactOn is DateOnly last){<span>@T["最近联系"] @last.ToString("yyyy-MM-dd")</span>}else{<span class="muted">@T["暂无沟通记录"]</span>}
+@if(Value.FollowUpOn is DateOnly next){<small title='@T["依据最近一次沟通记录中的约定联系日期"]'><span class="@(next<=BusinessDate.Today?"tag amber":"muted")">@T["约定联系"] @next.ToString("yyyy-MM-dd")</span></small>}
+@code{
+    [Parameter,EditorRequired] public CustomerListSummary Value {get;set;}=new();
+}

@@ -1,0 +1,10 @@
+@using System.Text.Json
+@if(Data is {} preview){<section class="panel proposal-card agent-proposal-card doc-card"><div class="panel-head"><h2>@T["纠正录入"]</h2><span class="tag">@T[AgentProposalPresentation.State(Proposal,"已保存")]</span></div><div class="panel-body">
+<DocumentCorrectionChanges Preview="preview"/>
+@if(ShowControls&&AgentProposalPresentation.CanReview(Proposal)){<AgentReviewControls ApprovalReady="Proposal.ApprovalReady" ReviewKey="@(Proposal.Id+"/"+Proposal.Hash)" Busy="Busy" ReviewText='@T["我已核对依据与全部关联单据，确认仅纠正录入错误，原约定与实际交付不变"]' ConfirmText='@T["确认保存单据修改"]' Confirmed="Confirmed" Cancelled="Cancelled"/>}
+else if(ShowControls&&Proposal.State=="confirmed"){<p role="status">@T["已保存录入纠正，原始行快照及依据已记入审计日志。"]</p><a class="button" href="@(DocumentTypeUi.Url(Proposal.Kind,preview.Id))">@T["查看单据 →"]</a>}
+</div></section>}
+@code{
+ [Parameter,EditorRequired]public AgentProposal Proposal{get;set;}=null!;[Parameter]public bool Busy{get;set;}[Parameter]public bool ShowControls{get;set;}=true;[Parameter]public EventCallback Confirmed{get;set;}[Parameter]public EventCallback Cancelled{get;set;}
+ DocumentCorrectionPreview? Data=>JsonSerializer.Deserialize<DocumentCorrectionPreview>(Proposal.PreviewJson);
+}

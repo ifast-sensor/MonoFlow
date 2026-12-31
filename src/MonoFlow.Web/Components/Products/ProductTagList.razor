@@ -1,0 +1,9 @@
+@if(Tags.Count>0){<div class="product-tags" aria-label='@T["标签"]'>
+ @foreach(var tag in Tags.Take(expanded?Tags.Count:Limit)){<span class="product-chip" title="@tag">@tag</span>}
+ @if(Tags.Count>Limit){<button type="button" class="tag-overflow" aria-expanded="@expanded" aria-label='@T[expanded?"收起标签":"展开全部标签"]' @onclick="()=>expanded=!expanded">@(expanded?T["收起"]:$"+{Tags.Count-Limit}")</button>}
+</div>}
+@code{
+ [Parameter]public IReadOnlyList<string> Tags{get;set;}=[];
+ [Parameter]public int Limit{get;set;}=int.MaxValue;
+ bool expanded;
+}

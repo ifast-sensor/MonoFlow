@@ -1,0 +1,35 @@
+@if(ProductName is not null){
+<div class="document-line-identity">
+ <div class="line-identity-heading"><strong>@T[Title]</strong>@if(spec.Kind=="custom"){<span class="tag">@T["本单定制"]</span>}</div>
+ <div class="line-meta">
+ @if(Code.Length>0){<span>@T[spec.Kind=="custom"&&spec.SpecificationId.HasValue?"基础 SKU":spec.Kind!="none"&&spec.Code.Length>0?"SKU":"型号"]：@Code</span>}
+ @if(ProductCode.Length>0&&ProductCode!=Code){<span>@T["型号"]：@ProductCode</span>}</div>
+ <LineGroupLabel Value="@GroupName"/>
+ @if(spec.Values.Count>0){<div class="line-values"><SpecificationValues Values="spec.Values"/></div>}
+ @if(!string.IsNullOrWhiteSpace(Description)||DetailContent is not null){<details class="line-details"><summary>@T["明细信息"]</summary>@if(!string.IsNullOrWhiteSpace(Description)){<p class="preserve-lines">@Description</p>}@DetailContent</details>}
+</div>
+}else if(spec.Kind!="none"){
+<div class="specification-summary">@if(spec.Kind=="custom"){<span class="tag">@T["本单定制"]</span>}
+@if(spec.Code.Length>0){<span>@(spec.Kind=="custom"&&spec.SpecificationId.HasValue?T["基础 SKU"]+"："+spec.Code:spec.Code)</span>}@if(spec.Name.Length>0&&(spec.Kind!="custom"||!spec.SpecificationId.HasValue)){<span>@T[spec.Name]</span>}
+<small><SpecificationValues Values="spec.Values"/></small></div>
+}
+@code{
+ [Parameter]public string? Json{get;set;}
+ [Parameter]public string? ProductName{get;set;}
+ [Parameter]public string ProductCode{get;set;}="";
+ [Parameter]public string GroupName{get;set;}="";
+ [Parameter]public string Description{get;set;}="";
+ [Parameter]public RenderFragment? DetailContent{get;set;}
+ LineSpecification spec=new();
+ // Keep product and specification together; customized base names may contain superseded
+ // attributes, so those lines show the product and effective values instead.
+ string Title{
+  get{
+   var product=ProductName?.Trim()??"";
+   var name=spec.Kind!="none"&&!(spec.Kind=="custom"&&spec.SpecificationId.HasValue)?spec.Name.Trim():"";
+   return product.Length==0?name:name.Length==0||name==product?product:product+" · "+name;
+  }
+ }
+ string Code=>spec.Kind!="none"&&spec.Code.Length>0?spec.Code:ProductCode;
+ protected override void OnParametersSet()=>spec=LineSpecification.Read(Json);
+}

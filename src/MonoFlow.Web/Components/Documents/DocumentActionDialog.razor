@@ -1,0 +1,17 @@
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+<dialog class="document-action-dialog" @ref="element" aria-label="@T[Title]" aria-modal="true">
+ <div class="action-heading"><h2>@T[Title]</h2><button type="button" class="button" disabled="@Busy" aria-label='@T["关闭"]' @onclick="RequestClose">×</button></div>
+ <div class="action-content"><CascadingValue Name="FeedbackInline" Value="true"><Feedback Error="@Error" Busy="Busy"/>@ChildContent</CascadingValue></div>
+</dialog>
+@code {
+ [Parameter,EditorRequired]public string Title{get;set;}="";
+ [Parameter]public RenderFragment? ChildContent{get;set;}
+ [Parameter]public string? Error{get;set;}
+ [Parameter]public bool Busy{get;set;}
+ [Parameter]public EventCallback Closed{get;set;}
+ ElementReference element;DotNetObjectReference<DocumentActionDialog>? reference;
+ protected override async Task OnAfterRenderAsync(bool firstRender){if(firstRender){reference=DotNetObjectReference.Create(this);await JS.InvokeVoidAsync("monoDrawer.open",element,reference);}}
+ [JSInvokable]public async Task RequestClose(){if(Busy)return;await JS.InvokeVoidAsync("monoDrawer.close",element);await Closed.InvokeAsync();}
+ public async ValueTask DisposeAsync(){try{await JS.InvokeVoidAsync("monoDrawer.dispose",element);}catch(JSDisconnectedException){}reference?.Dispose();base.Dispose();}
+}

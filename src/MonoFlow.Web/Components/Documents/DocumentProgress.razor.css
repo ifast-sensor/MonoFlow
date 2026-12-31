@@ -1,0 +1,68 @@
+.document-progress{margin:12px 0 16px;padding:14px 18px;background:var(--ui-surface,#fff);border:1px solid var(--ui-line,#dbe6e9);border-radius:10px}
+.progress-heading{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px}
+.progress-heading>strong{font-size:14px;color:var(--ui-info,#233e4d)}
+.progress-summary{background:var(--ui-accent-soft,#e6f4f1);color:var(--ui-accent,#126c68);padding:4px 10px;border-radius:5px;font-size:13px;font-weight:600}
+.progress-history{color:var(--ui-warning,#786333);margin-left:auto}
+.progress-scroll{overflow-x:auto;padding:4px;margin:-4px}
+.progress-track{display:grid;grid-template-columns:repeat(var(--progress-columns),minmax(120px,1fr));gap:26px;list-style:none;padding:0;margin:0}
+.progress-item{min-width:0}
+.progress-step{min-height:56px;position:relative;display:flex;align-items:center;gap:10px;padding:9px 10px;color:var(--ui-muted,#617985);border:1px solid var(--ui-line,#dbe6e9);border-radius:8px;background:var(--ui-surface-subtle,#f7f9fa)}
+.progress-item:not(:last-child) .progress-step::after{content:"→";position:absolute;right:-23px;top:50%;transform:translateY(-50%);color:var(--ui-muted,#8ba0aa);font-size:22px;font-weight:600;line-height:1}
+.progress-item:not(:last-child) .progress-step.done::after{color:var(--ui-success,#27834b)}
+.step-marker{display:grid;place-items:center;flex:0 0 26px;height:26px;border:2px solid var(--ui-line,#b8c9d0);border-radius:50%;background:var(--ui-surface,#fff);font-size:14px;font-weight:700}
+.step-copy{min-width:0;display:flex;flex-direction:column;gap:3px}
+.step-copy strong{font-size:13px;line-height:1.45;overflow-wrap:anywhere}
+.step-copy small{font-size:11px;line-height:1.45;color:var(--ui-muted,#617985)}
+.done .step-marker{background:var(--ui-success-solid,#27834b);border-color:var(--ui-success-solid,#27834b);color:var(--ui-on-success,#fff);font-size:18px}
+.done{background:var(--ui-success-soft,#eef8f1);border-color:var(--ui-success-line,#cee6d5)}
+.done .step-copy strong,.done .step-copy small{color:var(--ui-success,#276d43)}
+.current{background:var(--ui-accent-soft,#e6f4f1);border:2px solid var(--ui-accent,#14847e);padding:8px 9px;box-shadow:0 0 0 3px var(--ui-accent-soft,#eaf5f2)}
+.current .step-marker{background:var(--ui-accent,#14847e);border-color:var(--ui-accent,#14847e);color:var(--ui-on-primary,#fff)}
+.current .step-copy strong,.current .step-copy small{color:var(--ui-accent,#096b65);font-weight:700}
+.branch-path{position:relative;padding-top:24px}
+.branch-group.multiple{position:relative;padding-left:22px;margin-top:24px}
+.branch-group.multiple::before{content:"";position:absolute;left:10px;top:-24px;bottom:24px;border-left:2px solid var(--ui-line,#c6d2d8)}
+.branch-group.multiple .branch-path{padding-top:0;margin-bottom:12px}
+.branch-group.multiple .branch-path:last-child{margin-bottom:0}
+.branch-group.multiple .branch-connector{top:50%;left:-17px;transform:translateY(-50%);font-size:0}
+.branch-group.multiple .branch-connector::after{content:"→";font-size:21px}
+.branch-connector{position:absolute;top:2px;left:50%;transform:translateX(-50%);font-size:23px;line-height:26px;color:var(--ui-muted,#9aaab2)}
+.branch-card{display:flex;align-items:center;gap:8px;padding:8px 10px;min-height:44px;border:1px dashed var(--ui-line,#d3dfe4);border-radius:8px;background:var(--ui-surface-subtle,#fafbfc);color:var(--ui-muted,#617985)}
+.branch-marker{display:grid;place-items:center;flex:0 0 24px;height:24px;font-weight:700;color:var(--ui-muted,#8b9ca5)}
+.branch-card.selected{border:2px solid var(--ui-warning,#b77726);background:var(--ui-warning-soft,#fff4e5);padding:7px 9px}
+.branch-card.selected strong,.branch-card.selected small,.branch-card.selected .branch-marker{color:var(--ui-warning,#895816)}
+.branch-card.selected .branch-marker{background:var(--ui-warning-solid,#b77726);color:var(--ui-on-warning,#fff);border-radius:50%}
+.progress-next,.progress-quantity{font-size:13px;line-height:1.6;color:var(--ui-ink,#375963);margin:10px 0 0}
+.progress-note{font-size:13px;line-height:1.6;color:var(--ui-muted,#617985);margin:12px 0 0;padding-top:12px;border-top:1px solid var(--ui-line,#e7eef0)}
+.is-stopped .progress-summary{background:var(--ui-warning-soft,#fff1df);color:var(--ui-warning,#8b5919)}
+.stopped .step-marker{border-style:dashed}
+@media(max-width:850px){
+ .document-progress{padding:16px}
+ .progress-heading{margin-bottom:12px}
+ .progress-track{display:flex;flex-direction:column;gap:24px}
+ .progress-track.has-branches .progress-item{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:26px;align-items:start}
+ .progress-step{padding:8px 10px;min-height:60px;gap:8px}
+ .progress-step.current{padding:7px 9px}
+ .step-marker{flex-basis:24px;height:24px;font-size:13px}
+ .progress-item:not(:last-child) .progress-step::after{content:"↓";left:50%;right:auto;top:auto;bottom:-22px;transform:translateX(-50%);font-size:24px}
+ .branch-path{padding-top:0}
+ .progress-track.has-branches .branch-group{grid-column:2}
+ .progress-track.has-branches .progress-step{grid-column:1;grid-row:1}
+ .branch-connector{font-size:0;top:50%;left:-21px;transform:translateY(-50%)}
+ .branch-connector::after{content:"→";font-size:23px}
+ .branch-group.multiple{margin-top:0;padding-left:0}
+ .branch-group.multiple::before{left:-14px;top:30px;bottom:22px}
+ .branch-card{padding:8px;min-height:44px;gap:6px}
+ .branch-card.selected{padding:7px}
+ .branch-marker{flex-basis:18px;height:20px}
+ .branch-card .step-copy strong{font-size:13px}
+}
+
+.progress-footer{display:flex;align-items:center;justify-content:space-between;gap:16px;border-top:1px solid var(--ui-line,#e3ecee);margin-top:12px;padding-top:10px}
+.progress-footer .progress-next{margin:0}
+.progress-actions{margin-left:auto}
+@media(max-width:680px){.progress-footer{align-items:flex-start;flex-direction:column;gap:12px}.progress-actions{margin-left:0;width:100%}}
+
+.branch-card.done{border-color:var(--ui-success-line,#bfe4cb);background:var(--ui-success-soft,#eef8f1);color:var(--ui-success,#28834c)}.branch-card.done .branch-marker{color:var(--ui-success,#28834c)}
+
+.progress-header-actions{margin-left:auto;font-size:12px}.progress-header-actions ::deep button{white-space:nowrap}

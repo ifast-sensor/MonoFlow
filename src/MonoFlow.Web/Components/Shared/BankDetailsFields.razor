@@ -1,0 +1,11 @@
+<label>@T["账户名称"]@if(Editable){<input value="@AccountName" maxlength="160" @oninput="e=>AccountNameChanged.InvokeAsync(e.Value?.ToString()??string.Empty)"/>}else{<DocumentValue Value="@AccountName"/>}</label>
+<label>@T["开户银行"]@if(Editable){<input value="@BankName" maxlength="160" @oninput="e=>BankNameChanged.InvokeAsync(e.Value?.ToString()??string.Empty)"/>}else{<DocumentValue Value="@BankName"/>}</label>
+<label>@T["银行账号"]@if(Editable){<input value="@BankAccount" maxlength="160" @oninput="e=>BankAccountChanged.InvokeAsync(e.Value?.ToString()??string.Empty)"/>}else{<DocumentValue Value="@BankAccount"/>}</label>
+<label>@T["银行行号"]@if(Editable){<input value="@BankCode" maxlength="40" @oninput="e=>BankCodeChanged.InvokeAsync(e.Value?.ToString()??string.Empty)"/>}else{<DocumentValue Value="@BankCode"/>}</label>
+@code{
+ [Parameter]public bool Editable{get;set;}
+ [Parameter]public string AccountName{get;set;}="";[Parameter]public EventCallback<string> AccountNameChanged{get;set;}
+ [Parameter]public string BankName{get;set;}="";[Parameter]public EventCallback<string> BankNameChanged{get;set;}
+ [Parameter]public string BankAccount{get;set;}="";[Parameter]public EventCallback<string> BankAccountChanged{get;set;}
+ [Parameter]public string BankCode{get;set;}="";[Parameter]public EventCallback<string> BankCodeChanged{get;set;}
+}

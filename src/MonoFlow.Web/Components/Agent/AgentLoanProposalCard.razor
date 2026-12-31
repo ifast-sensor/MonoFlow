@@ -1,0 +1,25 @@
+@using System.Text.Json
+@if(Data is AgentLoanPreview d){
+<section class="panel proposal-card agent-proposal-card loan-proposal doc-card @DocumentTypeUi.Css("loan")"><div class="panel-head"><h2><DocumentTypeBadge Kind="loan"/> @T[Title]</h2><span class="tag">@T[State]</span></div><div class="panel-body">
+<p><strong>@Summary</strong></p><p class="muted">@Guidance</p>
+<div class="proposal-facts"><div><small>@T["用途"]</small><span>@T[LoanPurposes.Label(d.Purpose)]</span></div>@if(d.ContractId is Guid contractId){<div><small>@T["关联合同"]</small><span>@d.ContractNumber</span></div>}<div><small>@T["客户"]</small><strong>@d.CustomerCode · @d.CustomerName</strong></div><div><small>@T["经办人"]</small><strong>@d.HandlerName</strong></div><AgentProposalExecutor Proposal="Proposal" Name="@d.ExecutorName" Label="本次确认人"/><div><small>@T["借出日期"]</small><span>@d.LoanDate.ToString("yyyy-MM-dd")</span></div><div><small>@T["应还日期"]</small><span>@d.DueDate.ToString("yyyy-MM-dd")</span></div><div><small>@T["租借人 / 电话"]</small><span><DocumentValue Value="@d.Borrower"/> · <DocumentValue Value="@d.Phone"/></span></div><div><small>@T["当前状态"]</small><span>@T[LoanUi.State(d.Status)]</span></div>@if(d.Operation!="create"){<div><small>@T["登记后状态"]</small><strong>@T[LoanUi.State(d.ResultingStatus)]</strong></div>}<div class="wide"><small>@T["租借事由"]</small><span class="preserve-lines">@d.Reason</span></div>@if(!string.IsNullOrWhiteSpace(d.Note)){<div class="wide"><small>@T["备注"]</small><span class="preserve-lines">@d.Note</span></div>}</div>
+</div><div class="table-wrap"><table><thead><tr><th>@T["产品"]</th><th>@T["租借数量"]</th><th>@T["已归还"]</th><th>@T["未还"]</th>@if(d.Operation=="return"){<th>@T["本次归还"]</th>}<th>@T["序列号"]</th></tr></thead><tbody>
+@foreach(var line in d.Lines){<tr><td class="text-cell">@line.Position · <strong>@line.ProductName</strong><small>@line.ProductCode</small></td><td class="nowrap">@QuantityRules.Format(line.Quantity) @line.Unit</td><td class="nowrap">@QuantityRules.Format(line.Returned)</td><td class="nowrap">@QuantityRules.Format(line.Outstanding)</td>@if(d.Operation=="return"){<td class="nowrap"><strong>@QuantityRules.Format(line.ThisReturn) @line.Unit</strong></td>}<td class="text-cell">@(line.Serials.Count==0?"—":string.Join("、",line.Serials))</td></tr>}
+</tbody></table></div><div class="panel-body">
+@if(ShowControls&&AgentProposalPresentation.CanReview(Proposal)){
+<p class="muted">@T.Format("有效期至 {0}；客户、经办人、明细或版本变化后须重新生成。",Proposal.ExpiresAt.ToLocalTime().ToString("HH:mm"))</p>
+<AgentReviewControls ApprovalReady="Proposal.ApprovalReady" ReviewKey="@(Proposal.Id+"/"+Proposal.Hash)" Busy="Busy" ReviewText='@T[ReviewText]' ConfirmText='@T[ConfirmText]' Confirmed="Confirmed" Cancelled="Cancelled"/>
+}else if(ShowControls&&Proposal.State=="confirmed"){<p role="status">@T.Format("已保存：{0}",Proposal.ResultNumber)</p><a class="button" href="@($"loans/{Proposal.ResultId}")">@T["查看租借记录 →"]</a>}
+else if(ShowControls){<p class="muted">@T["本提案未写入租借台账；如需继续，请重新描述需求。"]</p>}
+</div></section>}
+@code{
+ [Parameter,EditorRequired]public AgentProposal Proposal{get;set;}=null!;[Parameter]public bool Busy{get;set;}[Parameter]public bool ShowControls{get;set;}=true;[Parameter]public EventCallback Confirmed{get;set;}[Parameter]public EventCallback Cancelled{get;set;}
+ AgentLoanPreview? Data=>JsonSerializer.Deserialize<AgentLoanPreview>(Proposal.PreviewJson);
+ string Title=>Data?.Operation switch{"return"=>"登记归还","close"=>"结束租借",_=>"登记租借"};
+ string Summary=>Data switch{null=>"",{Operation:"return"}=>T.Format("将登记本次归还，更新 {0} 行明细的未还数量。",Data.Lines.Count(x=>x.ThisReturn>0)),{Operation:"close"}=>"将结束本次租借；未还数量保留，之后不能再登记归还。",_=>T.Format("将登记 1 笔租借，包含 {0} 行明细。",Data.Lines.Count)};
+ string Guidance=>Data?.Operation switch{"return"=>"确认保存时生成归还记录；归还只登记数量，不恢复库存或订单交付数量。","close"=>"确认保存时记录结束日期和原因；不会自动清零未还数量。",_=>"确认保存时生成租借单号；台账不占用库存，也不影响订单交付。"};
+ string ReviewText=>Data?.Operation switch{"return"=>"我已核对本次归还数量、日期及只登记数量的结果","close"=>"我已核对未还数量、结束日期和原因",_=>"我已核对客户、经办人、租借明细、日期及保存结果"};
+ string ConfirmText=>Data?.Operation switch{"return"=>"确认登记归还","close"=>"确认结束租借",_=>"确认登记租借"};
+ string State=>AgentProposalPresentation.State(Proposal,"已保存");
+ protected override void OnParametersSet(){}
+}

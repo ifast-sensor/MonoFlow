@@ -1,0 +1,3 @@
+@inject NavigationManager Navigation
+<p>@T["正在前往登录页…"]</p>
+@code { protected override void OnAfterRender(bool firstRender) { if(firstRender) Navigation.NavigateTo(SessionLifetime.LoginUrl("/"+Navigation.ToBaseRelativePath(Navigation.Uri)),true); } }

@@ -1,0 +1,38 @@
+@using System.Text.Json
+@using MonoFlow.Infrastructure
+@if(data is not null){<section class="panel proposal-card agent-proposal-card"><div class="panel-head"><h3>@T["小易产物草稿"]</h3><span class="tag">@T[AgentProposalPresentation.State(Proposal,"已保存草稿")]</span></div><div class="panel-body">
+<p><strong>@data.Title</strong><small> · @T[ArtifactLayouts.Label(data.Layout)]</small></p>
+@foreach(var block in data.Blocks){
+ if(block.Kind=="document"){ if(Find(block) is ResolvedDocument doc){
+  <h4>@doc.Caption</h4>
+  if(block.Text.Length>0){<p class="preserve-lines">@block.Text</p>}
+  if(doc.Fields.Count>0){<div class="proposal-facts">@foreach(var field in doc.Fields){<div><small>@field.Caption</small><span>@field.Value</span></div>}</div>}
+  foreach(var table in doc.Tables){<div class="table-wrap"><table><thead><tr>@foreach(var column in table.Columns){<th>@column</th>}</tr></thead><tbody>@foreach(var row in table.Rows){<tr>@foreach(var cell in row){<td>@cell</td>}</tr>}</tbody></table></div>}
+ }}
+ else if(block.Kind=="table"&&block.Table is not null){<div class="table-wrap"><table><thead><tr>@foreach(var column in block.Table.Columns){<th>@column</th>}</tr></thead><tbody>@foreach(var row in block.Table.Rows){<tr>@foreach(var cell in row){<td>@cell</td>}</tr>}</tbody></table></div>}
+ else if(block.Kind=="image"){<figure class="artifact-figure">@if(FigureSource(block) is {} source){<ImagePreview Source="@source" Alt="@(block.Text.Length>0?block.Text:T["图示"])"/>}else{<p class="muted">@T["图示无法生成，请让小易调整后重试。"]</p>}@if(block.Text.Length>0){<figcaption>@block.Text</figcaption>}</figure>}
+ else if(block.Kind=="heading"){<h4>@block.Text</h4>}
+ else{<p class="preserve-lines">@block.Text</p>}
+}
+<p class="muted">@Provenance</p>
+<p class="muted">@data.Note</p>
+@if(ShowControls&&AgentProposalPresentation.CanReview(Proposal)){<AgentReviewControls ApprovalReady="Proposal.ApprovalReady" ReviewKey="@(Proposal.Id+"/"+Proposal.Hash)" Busy="Busy" ReviewText="@T["我已核对以上正文与来源"]" ConfirmText="@T["确认保存产物草稿"]" Confirmed="Confirmed" Cancelled="Cancelled"/>}
+else if(ShowControls&&Proposal.State=="confirmed"){<p role="status">@T["草稿已保存；请让小易生成文件，产出在本轮下方展示。"]</p>}
+else if(ShowControls){<p class="muted">@T["本提案未生成任何文件；如需继续，请重新描述需求。"]</p>}
+</div></section>}
+@code{
+ [Parameter,EditorRequired]public AgentProposal Proposal{get;set;}=null!;[Parameter]public bool Busy{get;set;}[Parameter]public bool ShowControls{get;set;}=true;[Parameter]public EventCallback Confirmed{get;set;}[Parameter]public EventCallback Cancelled{get;set;}
+ AgentArtifactPreview? data;
+ readonly Dictionary<string,string?> figures=[];
+ string? FigureSource(ArtifactBlock block)
+ {
+  if(block.Svg is null)return null;
+  if(figures.TryGetValue(block.Svg,out var cached))return cached;
+  string? source=null;
+  try{source="data:image/png;base64,"+Convert.ToBase64String(ArtifactSvg.Render(block.Svg).Png);}catch(RuleViolation){}
+  figures[block.Svg]=source;return source;
+ }
+ string Provenance=>data is null?"":(data.Documents.Count>0?T.Format("单据数字由系统读取，共 {0} 段。",data.Documents.Count)+" ":"")+(data.Sources.Count==0?T["其余内容来自小易的整理和当前对话，请自行核对。"]:T.Format("另声明来源 {0} 项。",data.Sources.Count));
+ ResolvedDocument? Find(ArtifactBlock block)=>block.Data is null?null:data?.Documents.FirstOrDefault(d=>d.Data.Kind==block.Data.Kind&&d.Data.Id==block.Data.Id&&d.Data.Revision==block.Data.Revision);
+ protected override void OnParametersSet()=>data=JsonSerializer.Deserialize<AgentArtifactPreview>(Proposal.PreviewJson);
+}

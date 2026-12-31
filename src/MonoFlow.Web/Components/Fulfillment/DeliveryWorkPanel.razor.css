@@ -1,0 +1,4 @@
+.delivery-work-item{padding:18px 22px;border-top:1px solid var(--line)}
+.delivery-work-title{display:flex;align-items:center;flex-wrap:wrap;gap:12px}.delivery-work-title h3{margin:0}
+.delivery-work-item p{margin:8px 0;overflow-wrap:anywhere}
+@media(max-width:700px){.delivery-work-item{padding:16px}}

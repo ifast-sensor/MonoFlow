@@ -1,0 +1,4 @@
+@if(Values.Count>0){<span class="specification-values">@foreach(var value in Values){<span class="specification-value">@value.Display</span>}</span>}
+@code{
+ [Parameter]public IReadOnlyList<SpecificationValue> Values{get;set;}=[];
+}

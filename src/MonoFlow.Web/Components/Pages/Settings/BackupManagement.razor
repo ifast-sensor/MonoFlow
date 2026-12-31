@@ -1,0 +1,196 @@
+@page "/system/backups"
+@attribute [Authorize]
+@inject IBackupManagementService Backups
+@inject SystemOperationsService Operations
+@inject ILogger<BackupManagement> Logger
+@inject IJSRuntime JS
+<WorkspacePageTitle/><div class="heading"><h1>@T["系统设置"]</h1><button class="button" @onclick="Refresh" disabled="@(busy)">@T["刷新"]</button></div><InternalTabs Busy="busy"><div class="system-settings">
+<Feedback Error="@error" Success="@success" Busy="busy"/>
+@if(ready)
+{
+    @if(recovery?.Job is { } job){
+    <section class="panel"><div class="panel-body" role="status">
+        <strong>@T["最近恢复任务"] · @T[RecoveryLabel(job.State)]</strong>
+        <p>@T["提交时间"]：@At(job.CreatedAt)</p>
+        @if(job.IsActive){<p>@T["恢复任务由服务器独立执行。维护期间请等待服务恢复，不要重复提交；恢复访问后请重新登录并核对数据。"]</p>}
+        @if(job.ErrorCode=="insufficient_space"){<p class="warning">@T["恢复空间不足，未开始覆盖数据。请清理或扩容服务器存储后再试。"]</p>}
+        @if(job.State=="failed"){<p class="warning">@T["恢复未完成，请联系部署管理员检查恢复日志。若已进入维护，请保持维护状态，核对后再开放访问。"]</p>}
+        @if(job.State=="succeeded"){<p>@T["恢复已完成，服务已通过就绪检查。请核对单据、附件和外部服务配置。"]</p>}
+    </div></section>}
+    <section class="panel"><div class="panel-head"><h2>@T["定时完整备份"]</h2></div><div class="panel-body">
+    <p>@T["服务器自动执行，包含数据库、登记文件、密钥和环境配置。"]</p>
+    @if(scheduled is not {Available:true}){<p class="warning">@T[scheduled?.Message??"当前环境未接入服务器定时备份状态，请由管理员检查部署。"]</p>}
+    else{
+        <dl class="settings-metrics settings-backup-metrics">
+            <div><dt>@T["定时任务"]</dt><dd>@T[!scheduled.Installed?"未安装":scheduled.Enabled&&scheduled.TimerActive?"已启用":scheduled.TimerActive?"仅本次启动有效":"未运行"]</dd></div>
+            <div><dt>@T["下次执行"]</dt><dd>@(scheduled.NextRunAt is null?"—":At(scheduled.NextRunAt))</dd></div>
+            <div><dt>@T["最近本地完整备份"]</dt><dd>@At(scheduled.Records.Count==0?null:scheduled.Records.Max(x=>x.CompletedAt))</dd></div>
+            <div><dt>@T["最近任务开始"]</dt><dd>@At(scheduled.LastAttemptAt)</dd></div>
+            <div><dt>@T["最近任务结果"]</dt><dd>@T[scheduled.Running?"正在备份":scheduled.LastAttemptAt is null?"尚无记录":scheduled.Result=="success"&&scheduled.ExitCode==0?"备份成功":"备份失败"]</dd></div>
+            <div><dt>@T["保留天数"]</dt><dd>@scheduled.RetentionDays</dd></div>
+            <div><dt>@T["第二存储镜像"]</dt><dd>@T[scheduled.MirrorConfigured?"已配置，结果以任务执行为准":"未配置"]</dd></div>
+        </dl>
+        @if(scheduled.Schedule.Length>0){<p>@T["执行计划"]：<code>@scheduled.Schedule</code></p>}
+        <div class="backup-location"><strong>@T["定时备份保存位置"]</strong><code>@scheduled.Directory</code></div>
+        @if(!scheduled.Running&&scheduled.LastAttemptAt is not null&&(scheduled.Result!="success"||scheduled.ExitCode!=0)){<p class="warning">@T["最近定时任务失败，已有备份仍保留；请管理员检查服务日志。"] <code>@scheduled.Result / @scheduled.ExitCode</code></p>}
+        @if(scheduled.Records.Count==0){<p class="warning">@T["尚未发现完整的本地定时备份包。"]</p>}
+        else{
+            @if(scheduled.Records.Max(x=>x.CompletedAt)<DateTimeOffset.UtcNow.AddHours(-26)){<p class="warning">@T["本地定时备份已超过 26 小时未更新，请检查计划及任务结果。"]</p>}
+            <details class="settings-help"><summary>@T["最近完整备份包（最多 8 条）"]</summary><div class="table-wrap"><table><thead><tr><th>@T["本地完成时间"]</th><th>@T["备份包"]</th></tr></thead><tbody>@foreach(var item in scheduled.Records.Take(8)){<tr><td class="nowrap">@At(item.CompletedAt)</td><td class="text-cell">@item.Name</td></tr>}</tbody></table></div></details>
+        }
+        @if(!scheduled.CanManage){<p class="warning">@T["控制服务尚未支持定时备份管理，请升级服务器控制服务后刷新；当前仅能查看任务状态。"]</p>}
+        <p class="muted">@T["完整标记表示本地包已生成，不代表镜像或恢复验证成功。定时备份可在下方列表查看和恢复。"]</p>
+    }
+    </div></section>
+    @if(summary is not null){
+    <section class="panel"><div class="panel-head"><h2>@T["手动备份"]</h2></div><div class="panel-body">
+    <dl class="settings-metrics settings-backup-metrics">
+        <div><dt>@T["最近手动备份成功时间"]</dt><dd>@At(summary.LastSuccessAt)</dd></div>
+        <div><dt>@T["最近成功备份耗时（秒）"]</dt><dd>@(summary.LastDurationSeconds?.ToString("F1")??"—")</dd></div>
+        <div><dt>@T["24 小时失败 / 运行中"]</dt><dd>@summary.Failed / @summary.Running</dd></div>
+    </dl>
+    <p class="muted">@T["以下仅统计页面手动备份，不用于判断服务器定时备份是否正常。"]</p>
+    </div></section>}
+
+    <section class="panel">
+        <div class="panel-body">
+            <p>@T["手动备份包含数据库及登记文件，不包含服务器密钥和环境配置。"]</p>
+            @if(location is not null){
+            <div class="backup-location"><strong>@T["备份保存位置"]</strong><div class="actions"><code>@location.Directory</code><button class="button" type="button" @onclick="()=>Copy(location.Directory)">@T["复制路径"]</button></div></div>
+            <p class="muted">@T["文件保存在应用服务器，不会自动下载到本机。"]</p>
+            }
+            <p role="status" class="muted">@T[recovery?.Message??"当前环境未配置页面恢复，请使用服务器恢复说明。"]</p>
+            <div class="actions backup-actions">
+                <label class="check"><input type="checkbox" @bind="reviewed" disabled="@(busy)"/>@T["已确认维护窗口，可以创建备份"]</label>
+                <button class="button primary" @onclick="Create" disabled="@(busy||!reviewed||RecoveryActive||restoreUncertain)">@T["创建手动备份"]</button>
+            </div>
+            @if(!reviewed){<p class="muted">@T["勾选维护窗口确认后即可创建备份。"]</p>}
+            @if(busy){<p role="status">@T["任务执行中，请保持当前页面；超时后先刷新查询真实记录。"]</p>}
+            <div class="actions"><label>@T["备份来源"] <select value="@sourceFilter" @onchange="ChangeSource" disabled="@(busy)"><option value="all">@T["全部"]</option><option value="scheduled">@T["定时备份"]</option><option value="manual">@T["手动备份"]</option></select></label><span class="muted">@T["显示最近 100 条，定时备份按本机归档读取。"]</span></div>
+            <p class="muted">@T["备份清理由运维人员在服务器上处理。"]</p>
+            <div class="table-wrap">
+                <table>
+                    <thead><tr><th>@T["创建时间"]</th><th>@T["来源"]</th><th>@T["状态"]</th><th>@T["失败代码"]</th><th class="right">@T["操作"]</th></tr></thead>
+                    <tbody>
+                        @foreach(var item in VisibleSets)
+                        {
+                            <tr>
+                                <td class="nowrap">@item.CreatedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")</td>
+                                <td class="nowrap">@T[item.Source=="scheduled"?"定时备份":"手动备份"]</td>
+                                <td class="nowrap">@(item.State=="ready"?T["备份已生成"]:item.State=="incomplete"?T["备份不完整"]:T.State(item.State))</td>
+                                <td class="text-cell">@T[ErrorLabel(item.ErrorCode)]</td>
+                                <td class="right">
+                                    <button class="button" type="button" @onclick="()=>ShowDetails(item.Id)" disabled="@(busy)" aria-expanded="@(detail?.Id==item.Id)" aria-controls="@($"backup-detail-{item.Id}")">@T[detail?.Id==item.Id?"收起详情":item.State=="ready"?"详情与恢复":"查看详情"]</button>
+                                </td>
+                            </tr>
+
+                        }
+                        @if(!VisibleSets.Any()){<tr><td colspan="5" class="muted">@T["尚无记录"]</td></tr>}
+                    </tbody>
+                </table>
+            </div>
+            <ListPager Total="FilteredSets.Count()" Page="backupQuery.Page" PageSize="backupQuery.PageSize" Busy="@(busy)" PageChanged="BackupPage" PageSizeChanged="BackupSize"/>
+            @if(detail is not null){
+            <section class="backup-detail" id="@($"backup-detail-{detail.Id}")">
+                <h3>@T["备份详情"]</h3>
+                @if(detail.Directory.Length>0){<div class="actions"><code>@detail.Directory</code><button class="button" type="button" @onclick="()=>Copy(detail.Directory)">@T["复制路径"]</button></div>}
+                <dl class="settings-metrics backup-detail-metrics">
+                    <div><dt>@T["数据库归档大小"]</dt><dd>@(detail.DatabaseBytes is long bytes?FileSizeLabel.Format(bytes):"—")</dd></div>
+                    <div><dt>@T["登记文件数（清单）"]</dt><dd>@(detail.FileCount?.ToString("N0")??"—")</dd></div>
+                </dl>
+                <p class="muted">@T["database.dump 是 PostgreSQL 专用归档，files 保存登记文件，manifest.json 保存校验清单。详情读取不代表恢复验证通过。"]</p>
+                @if(detail.Notice.Length>0){<p class="warning">@T[detail.Notice]</p>}
+                @if(sets.Any(x=>x.Id==detail.Id&&x.State=="ready")){
+                    var help=BackupRecoveryHelp.Current(detail.Directory,recovery?.Available==true,detail.Source=="scheduled"&&detail.Notice.Length==0?true:null);
+                    var pageReady=help.CanUsePage&&detail.Notice.Length==0;
+                    <h3>@T["恢复到此备份"]</h3>
+                    <p class="warning">@T["切换到备份后，备份时间之后的改动不会保留。"]</p>
+                    <p>@T["所选备份时间"]：@At(sets.First(x=>x.Id==detail.Id).CreatedAt)</p>
+                    <p class="@(pageReady?null:"muted")">@T[help.Message]</p>
+                    @if(pageReady){
+                    <div class="recovery-confirm">
+                        <label for="recovery-confirmation">@T["请输入“覆盖线上数据”确认恢复。"]</label>
+                        <input id="recovery-confirmation" placeholder="@T["覆盖线上数据"]" autocomplete="off" @bind="confirmation" @bind:event="oninput" disabled="@(busy||RecoveryActive||restoreUncertain)" />
+                        <button class="button danger" type="button" @onclick="SubmitRecovery" disabled="@(busy||RecoveryActive||restoreUncertain||confirmation!="覆盖线上数据")">@T["确认恢复到此备份"]</button>
+                    </div>
+                    }
+                    @if(restoreUncertain){<p class="warning">@T["恢复请求结果尚未确认，请先刷新查询任务状态，不要再次提交。"]</p>}
+                    @if(help.RecoveryCommand.Length>0){
+                    <h3>@T["手动恢复命令"]</h3>
+                    <pre class="settings-result">@help.RecoveryCommand</pre><button class="button" type="button" @onclick="()=>Copy(help.RecoveryCommand)">@T["复制恢复命令"]</button>
+                    <ol>
+                        <li>@T["恢复只生成一份新数据，不改动当前系统。"]</li>
+                        <li>@T["管理员确认无误后，把系统指向这份新数据，期间保持维护提示。"]</li>
+                        <li>@T["业务单据和附件都能打开后，再开放访问。"]</li>
+                    </ol>
+                    <p class="muted">@T["给管理员：执行时会要求输入两个数据库连接（须指向同一 PostgreSQL 实例）和一个保存目录；结果中的 restore-result.json 记录新数据库与新目录，出现 recovery-incomplete.json 说明未完成、不要切换，启动后需 /health/ready 返回 200。"]</p>
+                    }
+                    @if(help.Command.Length>0){<details class="settings-help"><summary>@T["先校验备份（不改动任何数据）"]</summary>
+                        <p class="muted">@T[help.Notice]</p>
+                        <pre class="settings-result">@help.Command</pre><button class="button" type="button" @onclick="()=>Copy(help.Command)">@T["复制校验命令"]</button>
+                    </details>}
+                    <p class="muted">@T["网页备份含数据库和文件；换机或密钥丢失时还需要配置与密钥，只有服务器定时完整备份会一起保存。"]</p>
+                }
+            </section>
+            }
+        </div>
+    </section>
+    <details class="panel settings-fold">
+        <summary class="panel-head">@T["历史隔离验证记录"]</summary>
+        @if(!drillsLoaded){<button class="button" type="button" disabled="@loadingDrills" @onclick="LoadDrills">@if(loadingDrills){<BusySpinner/>}@T["加载验证记录"]</button>}
+        <div class="panel-body">
+            @foreach(var item in drills)
+            {
+                <p>@item.CreatedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm") · @T.State(item.State) · @T[ErrorLabel(item.ErrorCode)]</p>
+                @if(item.Result.Length>0){<details class="settings-help"><summary>@T["查看验证详情"]</summary><pre class="settings-result">@item.Result</pre></details>}
+            }
+        </div>
+    </details>
+    <SqlMaintenancePanel Backups="@(sets.Where(x=>x.Source=="manual").ToArray())"/>
+}
+</div></InternalTabs>
+@code{
+ ScheduledBackupStatus? scheduled;
+ ServerRecoveryStatus? recovery;Guid recoveryKey=Guid.NewGuid();string confirmation="";bool restoreUncertain;
+ bool RecoveryActive=>recovery?.Job?.IsActive==true;
+ static string RecoveryLabel(string state)=>state switch{"queued"=>"等待恢复","running"=>"正在恢复","succeeded"=>"恢复完成","failed"=>"恢复失败",_=>"状态待确认"};
+ string sourceFilter="all";
+ ListQuery backupQuery=new();
+ IEnumerable<BackupSet> FilteredSets=>sets.Where(x=>sourceFilter=="all"||x.Source==sourceFilter);
+ IEnumerable<BackupSet> VisibleSets=>FilteredSets.Skip((backupQuery.Page-1)*backupQuery.PageSize).Take(backupQuery.PageSize);
+ Task BackupPage(int page){backupQuery.Page=page;ClampPage();return Task.CompletedTask;}
+ Task BackupSize(int size){backupQuery.PageSize=size;backupQuery.Page=1;ClampPage();return Task.CompletedTask;}
+ void ClampPage()=>backupQuery.Page=Math.Min(backupQuery.Page,Math.Max(1,(FilteredSets.Count()+backupQuery.PageSize-1)/backupQuery.PageSize));
+ void ChangeSource(ChangeEventArgs e){sourceFilter=e.Value?.ToString()??"all";backupQuery.Page=1;ClampPage();}
+ BackupHealth? summary;BackupStorageInfo? location;BackupDetails? detail;
+ string At(DateTimeOffset? at)=>at?.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")??T["尚无记录"];
+ async Task Copy(string value){try{success=await JS.InvokeAsync<bool>("monoMessages.copy",value)?"已复制":"复制失败，请选择文字复制。";}catch(JSException){success="复制失败，请选择文字复制。";}}
+ async Task ShowDetails(Guid id){if(busy)return;if(detail?.Id==id){detail=null;return;}busy=true;error=success=null;detail=null;confirmation="";recoveryKey=Guid.NewGuid();try{detail=await Backups.DetailsAsync(id);}catch(RuleViolation ex){error=ex.Message;}catch(Exception ex){Logger.LogWarning(ex,"Backup details unavailable");error="系统状态暂时无法读取，请稍后刷新。";}finally{busy=false;}}
+ string ErrorLabel(string code)=>code switch{"interrupted"=>"任务已中断，可重新执行","interrupted_by_restore"=>"原任务已随隔离恢复结束，可重新执行",_=>code};
+ bool ready,busy,reviewed;string? error,success;IReadOnlyList<BackupSet> sets=[];IReadOnlyList<RestoreDrill> drills=[];bool drillsLoaded,loadingDrills;
+ async Task LoadDrills()
+ {
+  if(loadingDrills)return;loadingDrills=true;
+  try{drills=await Backups.DrillsAsync();drillsLoaded=true;}
+  catch(Exception ex)when(ex is not OutOfMemoryException&&ex is not OperationCanceledException){Logger.LogWarning(ex,"Backup verification history unavailable");error="系统状态暂时无法读取，请稍后刷新。";}
+  finally{loadingDrills=false;}
+ }
+ async Task Refresh(){if(busy)return;busy=true;error=success=null;detail=null;try{await Load();}finally{busy=false;}}
+ protected override async Task OnInitializedAsync()=>await Load();async Task Load(){try{recovery=await Backups.RecoveryStatusAsync();if(recovery.Available)restoreUncertain=false;scheduled=await Backups.ScheduledStatusAsync();summary=await Operations.BackupAsync();location=await Backups.StorageAsync();sets=await Backups.ListAsync();ClampPage();drills=[];drillsLoaded=false;ready=true;}catch(RuleViolation ex){ready=false;error=ex.Message;}catch(Exception ex){ready=false;Logger.LogWarning(ex,"Backup records unavailable");error="系统状态暂时无法读取，请稍后刷新。";}}
+ async Task SubmitRecovery()
+ {
+  if(busy||RecoveryActive||restoreUncertain||confirmation!="覆盖线上数据"||detail is null)return;
+  busy=true;error=success=null;restoreUncertain=true;
+  try
+  {
+   recovery=await Backups.SubmitRecoveryAsync(detail.Id,recoveryKey,confirmation);
+   success=recovery.Job?.IsActive==true?"恢复任务已提交，服务器将自动处理。请勿重复提交。":null;
+   restoreUncertain=false;confirmation="";
+  }
+  catch(RuleViolation ex){error=ex.Message;}
+  catch(Exception ex){restoreUncertain=true;Logger.LogWarning(ex,"Recovery submission outcome unknown");error="恢复请求结果尚未确认，请先刷新查询任务状态，不要再次提交。";}
+  finally{busy=false;}
+ }
+ Task Create()=>Run(()=>Backups.CreateAsync(Guid.NewGuid()),"备份已生成。");
+ async Task Run(Func<Task<Guid>> work,string message){if(busy||!reviewed||RecoveryActive||restoreUncertain)return;busy=true;error=success=null;try{await work();success=message;}catch(RuleViolation ex){error=ex.Message;}catch(Exception ex){Logger.LogWarning(ex,"Backup operation failed");error="维护操作未完成，请刷新记录后检查服务日志。";}finally{await Load();busy=false;reviewed=false;}}
+}

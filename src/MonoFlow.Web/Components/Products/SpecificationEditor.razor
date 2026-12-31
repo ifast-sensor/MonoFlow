@@ -1,0 +1,18 @@
+<div class="specification-editor @(Compact?"compact":"")">
+@foreach(var v in Values){<div class="specification-row" @key="v">
+<input aria-label='@T["规格属性"]' placeholder='@T["属性，如长度"]' maxlength="60" @bind="v.Name" disabled="@Disabled"/>
+<select aria-label='@T["规格值类型"]' value="@Kind(v)" @onchange="e=>SetKind(v,e)" disabled="@Disabled"><option value="text">@T["文本"]</option><option value="number">@T["数值"]</option></select>
+@if(Kind(v)=="number"){<input aria-label='@T["规格值"]' type="number" step="any" @bind="v.Number" disabled="@Disabled"/>}else{<input aria-label='@T["规格值"]' maxlength="300" @bind="v.Text" disabled="@Disabled"/>}
+<input aria-label='@T["规格单位"]' placeholder='@T["单位，如 m"]' maxlength="20" @bind="v.Unit" disabled="@Disabled"/>
+<button type="button" class="text-button" @onclick="()=>Values.Remove(v)" disabled="@Disabled" aria-label='@T["移除规格属性"]'>×</button>
+</div>}
+<button type="button" class="text-button" disabled="@(Disabled||Values.Count>=30)" @onclick="()=>Values.Add(new())">@T["添加规格属性"]</button>
+</div>
+@code{
+[Parameter,EditorRequired]public List<SpecificationValue> Values{get;set;}=[];
+[Parameter]public bool Disabled{get;set;}
+[Parameter]public bool Compact{get;set;}
+readonly Dictionary<SpecificationValue,string> kinds=[];
+string Kind(SpecificationValue v)=>kinds.GetValueOrDefault(v)??(v.Number is not null?"number":"text");
+void SetKind(SpecificationValue v,ChangeEventArgs e){var kind=e.Value?.ToString()??"text";kinds[v]=kind;v.Number=kind=="number"?0:null;v.Text=kind=="text"?"":null;}
+}

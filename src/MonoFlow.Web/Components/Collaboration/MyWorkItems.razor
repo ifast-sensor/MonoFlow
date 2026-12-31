@@ -1,0 +1,12 @@
+@inject BusinessInboxService Service
+<section class="panel"><div class="panel-head"><h2>@T["我的待办"]</h2><div class="actions"><button type="button" class="button" @onclick="Load" disabled="@busy">@T["刷新"]</button><a class="text-link" href="/tasks">@T["查看全部"]</a></div></div>
+<Feedback Error="@error" Busy="busy"/>
+<div class="table-wrap"><table><thead><tr><th>@T["待办内容"]</th><th>@T["关联单据"]</th><th>@T["期限"]</th><th class="right">@T["操作"]</th></tr></thead>
+<tbody>@foreach(var entry in page.Items){<tr><td class="text-cell">@(string.IsNullOrEmpty(entry.Title)?T[InboxPresentation.Label(entry)]:entry.Title)</td><td class="nowrap">@entry.Number</td><td class="nowrap">@(entry.DueDate?.ToString("yyyy-MM-dd")??T["未设置"]) @if(entry.DueDate<BusinessDate.Today){<span class="tag amber">@T["已逾期"]</span>}</td><td class="right nowrap"><a class="text-link" href="@entry.Url">@T["进入处理 →"]</a></td></tr>}</tbody></table></div>
+@if(!busy&&error is null&&page.Total==0){<EmptyState Title="当前没有待处理事项"/>}
+</section>
+@code {
+    PageResult<InboxEntry> page=new([],0,1,6);string? error;bool busy;
+    protected override Task OnInitializedAsync()=>Load();
+    async Task Load(){busy=true;error=null;try{page=await Service.PageAsync(new(){PageSize=6},true);}catch(RuleViolation ex){page=new([],0,1,6);error=ex.Message;}finally{busy=false;}}
+}

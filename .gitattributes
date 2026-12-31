@@ -1,0 +1,12 @@
+* text=auto
+*.sh text eol=lf
+*.command text eol=lf
+*.cmd text eol=crlf
+*.pdf binary
+*.ttf binary
+*.docx binary
+*.xlsx binary
+*.jpg binary
+*.png binary
+**/vendor/* -text -diff
+**/KnowledgeTokenizer/* -text

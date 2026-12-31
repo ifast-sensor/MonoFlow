@@ -1,0 +1,50 @@
+@inherits WorkspaceListComponentBase<ProductQuery>
+@page "/products"
+@attribute [Authorize]
+@inject WorkspaceService Service
+<WorkspacePageTitle/>
+<div class="heading"><div><h1>@T["产品与服务"]</h1><p>@T["统一管理实物与服务的资料、销售规格与价格"]</p></div><div class="actions">@if(actor?.Has("product.write")==true){<button type="button" class="button" @onclick='()=>catalog="category"'>@T["分类管理"]</button><button type="button" class="button" @onclick='()=>catalog="brand"'>@T["厂商／品牌管理"]</button><button type="button" class="button" @onclick='()=>catalog="parameter"'>@T["参数定义"]</button><button type="button" class="button primary" disabled="@busy" @onclick="()=>OpenEditor(null)">@T["＋ 新建产品或服务"]</button>}</div></div>
+<InternalTabs Busy="busy">
+<Feedback Error="@error" Busy="busy"/>
+<section class="panel"><form @onsubmit="Search" @onsubmit:preventDefault><fieldset disabled="@busy" class="filters list-filters">
+<label class="filter-search">@T["搜索"]<input class="search" aria-label='@T["搜索产品与服务"]' placeholder='@T["名称、SKU 编码、标签或规格"]' @bind="query.Search" @bind:event="oninput" maxlength="100"/></label>
+<label>@T["分类"]<select aria-label='@T["产品分类筛选"]' @bind="query.CategoryId"><option value="">@T["全部分类"]</option>@foreach(var c in categories){<option value="@c.Id">@c.Name @(!c.Active?T["（停用）"]:"")</option>}</select></label>
+<label>@T["类型"]<select @bind="query.Kind"><option value="all">@T["全部"]</option><option value="goods">@T["实物"]</option><option value="service">@T["服务"]</option></select></label><label>@T["状态"]<select aria-label='@T["产品状态"]' @bind="query.Status"><option value="all">@T["全部状态"]</option><option value="active">@T["启用"]</option><option value="inactive">@T["停用"]</option></select></label>
+<button class="button primary" type="submit">@T["查询"]</button><button class="button" type="button" @onclick="Reset">@T["重置"]</button><AdvancedFilters ActiveCount="AdvancedCount"><ChildContent><label>@T["履约"]<select aria-label='@T["履约状态"]' @bind="query.Fulfillment"><option value="all">@T["全部"]</option><option value="available">@T["未停止履约"]</option><option value="blocked">@T["已停止履约"]</option></select></label>
+<label>@T["排序"]<select aria-label='@T["产品排序"]' @bind="query.Sort"><option value="updated">@T["最近更新"]</option><option value="code">@T["产品编码"]</option><option value="name">@T["产品名称"]</option></select></label>
+</ChildContent><Summary>@if(query.Fulfillment!="all"){<span class="tag">@T["履约"]：@T[query.Fulfillment=="blocked"?"已停止履约":"未停止履约"]</span>}@if(query.Sort!="updated"){<span class="tag">@T["排序"]：@T[query.Sort=="code"?"产品编码":"产品名称"]</span>}</Summary></AdvancedFilters></fieldset></form>
+<BusinessSearchStatus Mode="@result.SearchMode"/>
+<ListDeleteActions Kind="product" Selection="selection" Changed="RefreshSelection" Deleted="Load" Actor="actor"/>
+<div class="table-wrap"><table><thead><tr>@if(CanDelete){<th class="selection-cell"><ListSelectAll Checked="selection.All" Partial="@(selection.Count>0&&!selection.All)" Disabled="@(busy||selection.Busy||selection.Page.Count==0)" Changed="selection.ToggleAll"/></th>}<th>@T["名称"]</th><th>@T["类型"]</th><th>@T["厂商／品牌"]</th><th>@T["分类"]</th><th>@T["单位"]</th><th>@T["状态"]</th><th>@T["履约"]</th><th class="right">@T["操作"]</th></tr></thead><tbody>@foreach(var p in result.Items){<tr @key="p.Id">@if(CanDelete){<td class="selection-cell text-cell"><input class="list-checkbox" type="checkbox" aria-label="@T.Format("选择 {0}",p.Name)" checked="@selection.Contains(p.Id)" disabled="@(busy||selection.Busy)" @onchange="e=>selection.Toggle(p.Id,(bool)e.Value!)"/></td>}<td class="text-cell primary-text-cell">
+ <a class="text-link" href="products/@p.Id"><strong>@p.Name</strong></a>
+ <div class="product-meta"><a class="text-link" href="products/@p.Id">@p.Code</a>
+  <button type="button" class="text-button product-sku-toggle" aria-expanded="@expandedProducts.Contains(p.Id)" aria-controls="@($"product-skus-{p.Id:N}")" aria-label="@T.Format("{0}的销售规格",p.Name)" disabled="@busy" @onclick="()=>ToggleSpecifications(p.Id)"><span aria-hidden="true">@(expandedProducts.Contains(p.Id)?"▾":"▸")</span> @T["销售规格"]</button>
+ </div>@if(p.Tags.Length>0){<div class="product-list-tags"><ProductTagList @key="p.Id" Tags="p.Tags" Limit="2"/></div>}</td><td class="nowrap">@T[ProductKinds.Label(p.Kind)]</td><td class="text-cell">@p.Brand</td><td class="text-cell">@p.CategoryName</td><td class="nowrap">@p.Unit</td><td><span class="tag">@T[(p.Active?"启用":"停用")]</span></td><td class="nowrap">@T[(p.FulfillmentBlocked?"已停止":"正常")]</td><td class="right nowrap"><div class="actions"><a href="products/@p.Id">@T["查看 →"]</a>@if(actor?.Has("product.write")==true){<button type="button" class="button" disabled="@busy" @onclick="()=>OpenEditor(p.Id)">@T["编辑"]</button>}</div></td></tr><ProductSkuRows @key="(listRevision,p.Id)" ProductId="p.Id" Unit="@p.Unit" Expanded="@expandedProducts.Contains(p.Id)" CanReadPrice="@(actor?.Has("product.price.read")==true)" Columns="@(CanDelete?9:8)"/>}</tbody></table></div>
+@if(!busy&&string.IsNullOrEmpty(error)&&result.Items.Count==0){<EmptyState Title='@(query.Search.Length>0||query.Status!="all"||query.CategoryId.HasValue||query.Kind!="all"||query.Fulfillment!="all"?"没有符合条件的产品或服务":"暂无可查看的产品或服务")'/>}
+<ListPager Total="result.Total" Page="result.Page" PageSize="result.PageSize" Busy="busy" PageChanged="Go" PageSizeChanged="Resize"/>
+</section>
+@if(catalog.Length>0){<EditDrawer Title="@(catalog=="category"?"分类管理":catalog=="brand"?"厂商／品牌管理":"参数定义")" IsBusy="()=>brandManager?.Busy==true||categoryManager?.Busy==true||parameterManager?.Busy==true" HasUnsavedChanges="()=>brandManager?.Dirty==true||categoryManager?.Dirty==true||parameterManager?.Dirty==true" Closed="CloseCatalog"><ChildContent>@if(catalog=="category"){<Categories @ref="categoryManager" Embedded="true" StateChanged="StateHasChanged" Changed="CatalogChanged"/>}else if(catalog=="brand"){<Brands @ref="brandManager" Embedded="true" StateChanged="StateHasChanged" Changed="CatalogChanged"/>}else{<ParameterDefinitions @ref="parameterManager" Embedded="true" StateChanged="StateHasChanged" InitialCategory="query.CategoryId" Changed="CatalogChanged"/>}</ChildContent></EditDrawer>}
+</InternalTabs>
+
+@if(editorOpen){<EditDrawer Title="@(editorId.HasValue?"编辑产品或服务":"新建产品或服务")" FormId="product-editor" SaveLabel="保存" SaveDisabled="@(editor?.CanSave!=true)" IsBusy="()=>editor?.Busy==true" HasUnsavedChanges="()=>editor?.Dirty==true" Closed="CloseEditor"><ChildContent><ProductEdit @ref="editor" @key="editorId" Id="editorId" Embedded="true" FormId="product-editor" StateChanged="StateHasChanged" Saved="EditorSaved"/></ChildContent></EditDrawer>}
+@code {
+ bool editorOpen;Guid? editorId;ProductEdit? editor;void OpenEditor(Guid? id){editorId=id;editorOpen=true;}void CloseEditor(){editorOpen=false;editor=null;}async Task EditorSaved(Guid id){CloseEditor();await Load();}
+
+    readonly HashSet<Guid> expandedProducts=[];long listRevision;
+    void ToggleSpecifications(Guid id){if(!expandedProducts.Add(id))expandedProducts.Remove(id);}
+    int AdvancedCount=>(query.Fulfillment!="all"?1:0)+(query.Sort!="updated"?1:0);
+    string catalog="";Categories? categoryManager;Brands? brandManager;ParameterDefinitions? parameterManager;
+    void CloseCatalog(){catalog="";brandManager=null;categoryManager=null;parameterManager=null;}
+    async Task CatalogChanged(){categories=await Service.CategoriesAsync();await Load();}
+
+    BulkSelection selection=new(); bool CanDelete=>actor?.Has("product.delete")==true&&actor.Has("product.view");
+
+    Actor? actor;  PageResult<Product> result=new([],0,1,20); IReadOnlyList<Category> categories=[]; bool busy; string? error;
+    protected override async Task OnInitializedAsync(){try{actor=await Service.MeAsync();RestoreList(actor,"products");await Load();StateHasChanged();categories=await Service.CategoriesAsync();}catch(RuleViolation ex){error=ex.Message;}}
+    async Task Load(){expandedProducts.Clear();listRevision++;selection.Clear();busy=true;error=null;try{actor=await Service.MeAsync();result=await Service.ProductPageAsync(query);query.Page=result.Page;}catch(RuleViolation ex){error=ex.Message;result=new([],0,1,query.PageSize);}finally{selection.SetPage(result.Items.Select(x=>new DeleteItem(x.Id,x.Version)));busy=false;}}
+    Task Search(){query.Page=1;return Load();}
+    Task Reset(){query=new();return Load();}
+    Task Go(int page){query.Page=page;return Load();}
+    Task Resize(int size){query.PageSize=size;return Search();}
+    void RefreshSelection()=>StateHasChanged();
+}
